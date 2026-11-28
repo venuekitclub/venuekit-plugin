@@ -7,6 +7,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Component.GUI;
 using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
@@ -508,6 +509,8 @@ public sealed class Plugin : IDalamudPlugin
 	private void Draw()
 	{
 		DrawShoutPopup();
+		DrawGlow();
+		_glow.Clear();          // the Bar tab fills it again while a drink is open
 		if (!_open) return;
 		ImGui.SetNextWindowSizeConstraints(new Vector2(400, 0), new Vector2(620, 900));
 		if (!ImGui.Begin("Venuekit###venuekit-staff", ref _open, ImGuiWindowFlags.AlwaysAutoResize))
@@ -776,10 +779,79 @@ public sealed class Plugin : IDalamudPlugin
 		}
 		catch { }
 		ImGui.Text(amount + it.name);
-		int have = 0;
-		try { var inv = InventoryManager.Instance(); if (inv != null) have = inv->GetInventoryItemCount(it.id) + inv->GetInventoryItemCount(it.id, true); } catch { }
+		var where = ItemPlaces(it.id);
 		ImGui.SameLine();
-		ImGui.TextColored(have > 0 ? Good : Fire, $"(you have {have})");
+		if (where.Count == 0) { ImGui.TextColored(Fire, "(not in your inventory)"); return; }
+		int have = where.Sum(w => w.qty);
+		ImGui.TextColored(Good, $"(you have {have})");
+		ImGui.Indent(26);
+		ImGui.TextColored(Muted, string.Join(" · ", where.Take(4).Select(w => $"Bag {w.bag + 1}, slot {w.slot + 1}")) + (where.Count > 4 ? " ..." : ""));
+		ImGui.Unindent(26);
+		_glow.Add(it.icon);
+		_glow.Add(it.icon + 1000000);   // HQ icon
+	}
+
+	// where an item lies in your 4 inventory bags
+	private static unsafe List<(int bag, int slot, int qty)> ItemPlaces(uint itemId)
+	{
+		var list = new List<(int, int, int)>();
+		try
+		{
+			var inv = InventoryManager.Instance();
+			if (inv == null) return list;
+			for (int b = 0; b < 4; b++)
+			{
+				var c = inv->GetInventoryContainer(InventoryType.Inventory1 + b);
+				if (c == null) continue;
+				for (int i = 0; i < c->Size; i++)
+				{
+					var slot = c->GetInventorySlot(i);
+					if (slot != null && slot->ItemId == itemId && slot->Quantity > 0) list.Add((b, i, (int)slot->Quantity));
+				}
+			}
+		}
+		catch (Exception e) { Services.Log.Warning("inventory: " + e.Message); }
+		return list;
+	}
+
+	// ---------- glowing frame around the inventory fields of the opened drink's items (only drawn on your screen) ----------
+	private readonly HashSet<uint> _glow = new();     // icon ids to highlight (filled while the Bar tab draws the opened drink)
+	private static readonly string[] GridAddons = { "InventoryGrid", "InventoryGrid0", "InventoryGrid1", "InventoryGrid2", "InventoryGrid3",
+		"InventoryGrid0E", "InventoryGrid1E", "InventoryGrid2E", "InventoryGrid3E" };
+
+	private unsafe void DrawGlow()
+	{
+		if (_glow.Count == 0) return;
+		try
+		{
+			var stage = AtkStage.Instance();
+			if (stage == null || stage->RaptureAtkUnitManager == null) return;
+			var dl = ImGui.GetForegroundDrawList();
+			Vector2 vp = ImGui.GetMainViewport().Pos;
+			float pulse = 0.55f + 0.45f * (float)Math.Sin(Environment.TickCount64 / 180.0);
+			foreach (string name in GridAddons)
+			{
+				var unit = stage->RaptureAtkUnitManager->GetAddonByName(name);
+				if (unit == null || !unit->IsVisible) continue;
+				float sc = unit->Scale;
+				for (int n = 0; n < unit->UldManager.NodeListCount; n++)
+				{
+					AtkResNode* node = unit->UldManager.NodeList[n];
+					if (node == null || (int)node->Type < 1000 || !node->IsVisible()) continue;
+					var comp = ((AtkComponentNode*)node)->Component;
+					if (comp == null || comp->GetComponentType() != ComponentType.DragDrop) continue;
+					var icon = ((AtkComponentDragDrop*)comp)->AtkComponentIcon;
+					if (icon == null || !_glow.Contains((uint)icon->IconId)) continue;
+					Vector2 a = vp + new Vector2(node->ScreenX, node->ScreenY);
+					Vector2 b = a + new Vector2(node->Width * sc, node->Height * sc);
+					uint col = ImGui.GetColorU32(new Vector4(0.45f, 0.9f, 1f, pulse));
+					uint halo = ImGui.GetColorU32(new Vector4(0.45f, 0.9f, 1f, pulse * 0.35f));
+					dl.AddRect(a - new Vector2(3, 3), b + new Vector2(3, 3), halo, 6f, ImDrawFlags.None, 6f);
+					dl.AddRect(a, b, col, 4f, ImDrawFlags.None, 2.5f);
+				}
+			}
+		}
+		catch (Exception e) { Services.Log.Warning("glow: " + e.Message); _glow.Clear(); }
 	}
 
 	// click a guest → they become your target (for your own welcome macros with <t>)

@@ -66,7 +66,7 @@ public sealed class Plugin : IDalamudPlugin
 	private sealed class Night { public string night = ""; public long start, end; public string open = "", close = ""; }
 	private sealed class Shift { public string area = "", pos = "", from = "", to = ""; }
 	private sealed class Shout { public string id = "", text = ""; public List<long> due = new(); }
-	private sealed class Drink { public string id = "", name = "", cat = "", note = ""; public List<string> ing = new(); }
+	private sealed class Drink { public string id = "", name = "", cat = "", note = ""; public List<string> ing = new(), items = new(); }
 	private sealed class Info
 	{
 		public string venue = "", me = "";
@@ -401,6 +401,7 @@ public sealed class Plugin : IDalamudPlugin
 			{
 				var d = new Drink { id = Str(x, "id"), name = Str(x, "name"), cat = Str(x, "cat"), note = Str(x, "note") };
 				if (x.TryGetProperty("ing", out var g) && g.ValueKind == JsonValueKind.Array) foreach (var t in g.EnumerateArray()) d.ing.Add(t.GetString() ?? "");
+				if (x.TryGetProperty("items", out var it) && it.ValueKind == JsonValueKind.Array) foreach (var t in it.EnumerateArray()) d.items.Add(t.GetString() ?? "");
 				i.drinks.Add(d);
 			}
 		if (r.TryGetProperty("stamps", out var st) && st.ValueKind == JsonValueKind.Object && Bool(st, "on"))
@@ -724,10 +725,61 @@ public sealed class Plugin : IDalamudPlugin
 			if (!open) continue;
 			ImGui.Indent(18);
 			foreach (var g in d.ing) ImGui.BulletText(g);
+			if (d.items.Count > 0)
+			{
+				ImGui.TextColored(Ice, "In-game items:");
+				foreach (var line in d.items) DrawItem(line);
+			}
 			if (d.note != "") Wrapped(Muted, d.note);
 			ImGui.Unindent(18);
 			ImGui.Spacing();
 		}
+	}
+
+	// "2x Cherry Blossom Cocktail" → amount + the game item (English name, shown in your client language, with icon and how many you carry)
+	private sealed class GameItem { public uint id; public uint icon; public string name = ""; }
+	private readonly Dictionary<string, GameItem?> _items = new();
+	private static readonly Regex Amount = new(@"^\s*(\d+)\s*[x×]\s*", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+	private GameItem? FindItem(string name)
+	{
+		string key = name.Trim().ToLowerInvariant();
+		if (_items.TryGetValue(key, out var hit)) return hit;
+		GameItem? found = null;
+		try
+		{
+			var en = Services.Data.GetExcelSheet<Lumina.Excel.Sheets.Item>(Dalamud.Game.ClientLanguage.English);
+			foreach (var row in en)
+			{
+				if (!string.Equals(row.Name.ExtractText(), name.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+				string local = Services.Data.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(row.RowId)?.Name.ExtractText() ?? row.Name.ExtractText();
+				found = new GameItem { id = row.RowId, icon = row.Icon, name = local };
+				break;
+			}
+		}
+		catch (Exception e) { Services.Log.Warning("item: " + e.Message); }
+		_items[key] = found;
+		return found;
+	}
+
+	private unsafe void DrawItem(string line)
+	{
+		var m = Amount.Match(line);
+		string amount = m.Success ? m.Groups[1].Value + "x " : "";
+		string name = m.Success ? line[m.Length..] : line;
+		var it = FindItem(name);
+		if (it == null) { ImGui.BulletText(line); return; }
+		try
+		{
+			var tex = Services.TextureProvider.GetFromGameIcon(new Dalamud.Interface.Textures.GameIconLookup(it.icon)).GetWrapOrEmpty();
+			ImGui.Image(tex.Handle, new Vector2(22, 22));
+			ImGui.SameLine();
+		}
+		catch { }
+		ImGui.Text(amount + it.name);
+		int have = 0;
+		try { var inv = InventoryManager.Instance(); if (inv != null) have = inv->GetInventoryItemCount(it.id) + inv->GetInventoryItemCount(it.id, true); } catch { }
+		ImGui.SameLine();
+		ImGui.TextColored(have > 0 ? Good : Fire, $"(you have {have})");
 	}
 
 	// click a guest → they become your target (for your own welcome macros with <t>)

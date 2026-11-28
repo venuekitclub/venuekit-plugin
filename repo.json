@@ -3,8 +3,8 @@
     "Author": "Venuekit",
     "Name": "Venuekit",
     "InternalName": "Venuekit",
-    "AssemblyVersion": "1.1.0",
-    "Description": "The in-game companion for venue staff on venuekit.club.\n\nConnect it once to your Venuekit account with a code from the website (My profile > Make a connect code). Owners and managers stand inside the venue and save it as the venue location.\n\n- Guest counter: while you are at your venue during opening hours, the plugin counts the players it sees and sends only the number – never names.\n- Shout reminders: the shout plan from the website (Staff > Shouts) pops up with a sound for whoever is on duty. One click copies the text – you paste it into the chat yourself.\n- Door helper: shows players who come in (only on your PC) and copies a welcome text.\n- Raffle helper: collects /random rolls from the chat, shows the ranking and the winner.\n- Stamp card: guests who linked their character on venuekit.club get tonight's stamp after about 15 minutes at the venue.\n\nCommands: /venuekit or /vk (/vk raffle, /vk door)\n\nThis plugin never sends chat messages for you.",
+    "AssemblyVersion": "1.1.1",
+    "Description": "The in-game companion for venue staff on venuekit.club.\n\nConnect it once to your Venuekit account with a code from the website (My profile > Make a connect code). Owners and managers stand inside the venue and save it as the venue location.\n\n- Guest counter: while you are at your venue during opening hours, the plugin counts the players it sees and sends only the number – never names.\n- Shout reminders: the shout plan from the website (Staff > Shouts) pops up with a sound for whoever is on duty. One click copies the text – you paste it into the chat yourself.\n- Door helper: shows players who come in (only on your PC) and copies a welcome text – as a whisper (/tell) by default.\n- Raffle helper: collects /random rolls from the chat, shows the ranking and the winner.\n- Stamp card: guests who linked their character on venuekit.club get tonight's stamp after about 15 minutes at the venue.\n\nCommands: /venuekit or /vk (/vk raffle, /vk door)\n\nThis plugin never sends chat messages for you.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/venuekitclub/venuekit-plugin",
     "Tags": [
@@ -24,12 +24,12 @@
     "LoadPriority": 0,
     "IconUrl": "https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/Venuekit/images/icon.png",
     "Punchline": "Staff tools for FFXIV venues on venuekit.club – guest counter, shout reminders, door helper, raffles and stamp cards.",
-    "Changelog": "1.1.0\n- Shout reminders from the shout plan on venuekit.club (Staff > Shouts) – pop-up with sound, copy the text.\n- Door helper: new guests at the venue (only on your PC) + welcome text to copy.\n- Raffle helper: collects /random rolls, ranking, winner, texts to copy.\n- Stamp card: guests with a linked character get their stamp automatically after ~15 minutes.\n\n1.0.0\n- New staff plugin: connect with a code, venue location, automatic guest counter (number only). The in-game Venue Clash window was removed.",
+    "Changelog": "1.1.1\n- Door helper: the welcome text is a whisper (/tell Name@World) by default; choose Say or text as it is under \"Send as\".\n\n1.1.0\n- Shout reminders from the shout plan on venuekit.club (Staff > Shouts) – pop-up with sound, copy the text.\n- Door helper: new guests at the venue (only on your PC) + welcome text to copy.\n- Raffle helper: collects /random rolls, ranking, winner, texts to copy.\n- Stamp card: guests with a linked character get their stamp automatically after ~15 minutes.\n\n1.0.0\n- New staff plugin: connect with a code, venue location, automatic guest counter (number only). The in-game Venue Clash window was removed.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/venuekitclub/venuekit-plugin/releases/download/v1.1.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/venuekitclub/venuekit-plugin/releases/download/v1.1.0/latest.zip",
-    "DownloadLinkTesting": "https://github.com/venuekitclub/venuekit-plugin/releases/download/v1.1.0/latest.zip",
+    "DownloadLinkInstall": "https://github.com/venuekitclub/venuekit-plugin/releases/download/v1.1.1/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/venuekitclub/venuekit-plugin/releases/download/v1.1.1/latest.zip",
+    "DownloadLinkTesting": "https://github.com/venuekitclub/venuekit-plugin/releases/download/v1.1.1/latest.zip",
     "IsTestingExclusive": false,
-    "LastUpdate": 1795904754
+    "LastUpdate": 1795905923
   }
 ]

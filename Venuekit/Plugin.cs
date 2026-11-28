@@ -66,6 +66,7 @@ public sealed class Plugin : IDalamudPlugin
 	private sealed class Night { public string night = ""; public long start, end; public string open = "", close = ""; }
 	private sealed class Shift { public string area = "", pos = "", from = "", to = ""; }
 	private sealed class Shout { public string id = "", text = ""; public List<long> due = new(); }
+	private sealed class Drink { public string id = "", name = "", cat = "", note = ""; public List<string> ing = new(); }
 	private sealed class Info
 	{
 		public string venue = "", me = "";
@@ -76,6 +77,7 @@ public sealed class Plugin : IDalamudPlugin
 		public bool countByPlugin;
 		public List<Shift> shifts = new();
 		public List<Shout> shouts = new();
+		public List<Drink> drinks = new();
 		public bool stampsOn;
 		public int stampMin = 900;
 		public HashSet<string> chars = new();
@@ -131,6 +133,7 @@ public sealed class Plugin : IDalamudPlugin
 		string a = args.Trim().ToLowerInvariant();
 		if (a == "raffle") { _open = true; _tab = 3; return; }
 		if (a == "door") { _open = true; _tab = 2; return; }
+		if (a == "bar") { _open = true; _tab = 4; return; }
 		Toggle();
 	}
 	private void Toggle() { _open = !_open; if (_open) _nextInfo = DateTime.MinValue; }
@@ -393,6 +396,13 @@ public sealed class Plugin : IDalamudPlugin
 				if (x.TryGetProperty("due", out var d) && d.ValueKind == JsonValueKind.Array) foreach (var t in d.EnumerateArray()) s.due.Add(t.GetInt64());
 				i.shouts.Add(s);
 			}
+		if (r.TryGetProperty("drinks", out var dk) && dk.ValueKind == JsonValueKind.Array)
+			foreach (var x in dk.EnumerateArray())
+			{
+				var d = new Drink { id = Str(x, "id"), name = Str(x, "name"), cat = Str(x, "cat"), note = Str(x, "note") };
+				if (x.TryGetProperty("ing", out var g) && g.ValueKind == JsonValueKind.Array) foreach (var t in g.EnumerateArray()) d.ing.Add(t.GetString() ?? "");
+				i.drinks.Add(d);
+			}
 		if (r.TryGetProperty("stamps", out var st) && st.ValueKind == JsonValueKind.Object && Bool(st, "on"))
 		{
 			i.stampsOn = true;
@@ -512,6 +522,7 @@ public sealed class Plugin : IDalamudPlugin
 			{
 				if (Tab("Venue", 0)) { DrawVenue(); ImGui.EndTabItem(); }
 				if (Tab("Shouts", 1)) { DrawShouts(); ImGui.EndTabItem(); }
+				if (Tab("Bar", 4)) { DrawBar(); ImGui.EndTabItem(); }
 				if (Tab("Door", 2)) { DrawDoor(); ImGui.EndTabItem(); }
 				if (Tab("Raffle", 3)) { DrawRaffle(); ImGui.EndTabItem(); }
 				ImGui.EndTabBar();
@@ -687,6 +698,36 @@ public sealed class Plugin : IDalamudPlugin
 		}
 		ImGui.End();
 		if (!keep) ShoutDone(p);
+	}
+
+	// ---------- Bar: drinks of the venue you are in (or the one picked above) – click a drink for its ingredients ----------
+	private string _barSearch = "", _barOpen = "";
+	private void DrawBar()
+	{
+		Link? l = Active ?? Viewed;
+		if (l == null) return;
+		Info? i = L(l).info;
+		if (i == null) { ImGui.TextColored(Muted, "Loading..."); return; }
+		if (_cfg.Links.Count > 1) ImGui.TextColored(Muted, "Bar menu of " + l.Venue);
+		if (i.drinks.Count == 0) { Wrapped(Muted, "No drinks yet – the owner or a head adds them on venuekit.club (Staff > Bar menu)."); return; }
+		ImGui.SetNextItemWidth(220);
+		ImGui.InputTextWithHint("##barsearch", "Search a drink or ingredient", ref _barSearch, 40);
+		string q = _barSearch.Trim().ToLowerInvariant();
+		var list = i.drinks.Where(d => q == "" || d.name.ToLowerInvariant().Contains(q) || d.ing.Any(x => x.ToLowerInvariant().Contains(q))).ToList();
+		if (list.Count == 0) ImGui.TextColored(Muted, "Nothing found.");
+		string cat = null!;
+		foreach (var d in list)
+		{
+			if (d.cat != cat) { cat = d.cat; if (cat != "") { ImGui.Spacing(); ImGui.TextColored(Ice, cat); } }
+			bool open = _barOpen == d.id;
+			if (ImGui.Selectable((open ? "v  " : ">  ") + d.name + "##dr" + d.id, open)) _barOpen = open ? "" : d.id;
+			if (!open) continue;
+			ImGui.Indent(18);
+			foreach (var g in d.ing) ImGui.BulletText(g);
+			if (d.note != "") Wrapped(Muted, d.note);
+			ImGui.Unindent(18);
+			ImGui.Spacing();
+		}
 	}
 
 	// click a guest → they become your target (for your own welcome macros with <t>)

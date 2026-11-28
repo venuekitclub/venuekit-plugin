@@ -1,478 +1,364 @@
-﻿using Browsingway.Common;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Game.Command;
-using Dalamud.Game.Gui.ContextMenu;
-using Dalamud.Game.Text;
-using Dalamud.Game.Text.SeStringHandling.Payloads;
-using FFXIVClientStructs.FFXIV.Client.System.String;
-using FFXIVClientStructs.FFXIV.Client.UI;
-using System.Text.RegularExpressions;
-using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Plugin;
-using Dalamud.Bindings.ImGui;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
-namespace Browsingway;
+namespace Venuekit;
 
-// Venuekit in-game plugin: Venue Clash (venuekit.club) in an in-game window + in-game duel invites.
-// The browser part (render process, shared textures, input) comes from Browsingway by Styr1x (GPL-3.0).
-public class Plugin : IDalamudPlugin
+// Venuekit staff plugin – /venuekit or /vk
+//  • connect to your Venuekit member account with a one-time code
+//  • owners / managers save the venue location (house / apartment) once
+//  • automatic guest counter: while you are at the venue during opening hours the plugin
+//    counts the players it sees and sends ONLY the number to Venuekit – never names.
+public sealed class Plugin : IDalamudPlugin
 {
-	private static readonly string[] _commands = { "/clash", "/venuekit" };
+	private static readonly string[] Commands = { "/venuekit", "/vk" };
+	private const double CountEverySec = 10, SendEverySec = 300, InfoEverySec = 300;
 
-	private readonly DependencyManager _dependencyManager;
-	private readonly string _pluginConfigDir;
-	private readonly string _pluginDir;
-	private readonly Configuration _config;
+	private readonly Configuration _cfg;
 	private readonly VenuekitApi _api;
-	private readonly InlayConfiguration _window;
+	private readonly string _version;
+	private bool _open;
 
-	private RenderProcess? _renderProcess;
-	private Overlay? _overlay;
-	private Services _services;
-	private bool _settingsOpen;
-	private string _charName = "", _charWorld = "";
-	private long _lastCharCheck;
-	private string? _pendingUrl;
+	// state shown in the window (written from tasks, read by the UI)
+	private volatile string _status = "";
+	private volatile bool _busy;
+	private string _code = "";
+	private volatile Info? _info;
+	private string _infoPlace = "";
+	private DateTime _nextInfo = DateTime.MinValue, _nextCount = DateTime.MinValue, _nextSend = DateTime.MinValue;
+	private HashSet<string> _staff = new();
+	private readonly HashSet<string> _seen;
 
-	public Plugin(IDalamudPluginInterface pluginInterface)
+	// current place (updated on the framework thread)
+	private string _place = "", _placeLabel = "";
+
+	private sealed class Night { public string night = ""; public long start, end; public string open = "", close = ""; }
+	private sealed class Info
 	{
-		_services = pluginInterface.Create<Services>()!;
-
-		_pluginDir = pluginInterface.AssemblyLocation.DirectoryName ?? "";
-		if (String.IsNullOrEmpty(_pluginDir)) throw new Exception("Could not determine plugin directory");
-		_pluginConfigDir = pluginInterface.GetPluginConfigDirectory();
-
-		_config = pluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
-		if (string.IsNullOrEmpty(_config.Key))
-		{
-			_config.Key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-			Save();
-		}
-
-		_window = new InlayConfiguration
-		{
-			Guid = _config.WindowGuid,
-			Name = "Venue Clash",
-			Url = StartUrl(),
-			Hidden = !_config.Visible,
-			Locked = _config.Locked,
-			Zoom = _config.Zoom,
-			Opacity = _config.Opacity,
-			Muted = _config.Muted,
-			Framerate = 60,
-		};
-
-		_api = new VenuekitApi(_config.BaseUrl, _config.Key);
-		_api.Notification += OnNote;
-		_api.Roll += OnRollRequest;
-		_api.Error += msg => Services.PluginLog.Warning("[venuekit] " + msg);
-
-		_dependencyManager = new DependencyManager(_pluginDir, _pluginConfigDir);
-		_dependencyManager.DependenciesReady += (_, _) => DependenciesReady();
-		_dependencyManager.Initialise();
-
-		pluginInterface.UiBuilder.Draw += Render;
-		pluginInterface.UiBuilder.OpenMainUi += Toggle;
-		pluginInterface.UiBuilder.OpenConfigUi += () => _settingsOpen = true;
-
-		foreach (string c in _commands)
-		{
-			Services.CommandManager.AddHandler(c, new CommandInfo(HandleCommand)
-			{
-				HelpMessage = c == "/clash" ? "Open / close Venue Clash. '/clash duel' challenges your target · '/clash settings' · '/clash help'" : "Same as /clash",
-				ShowInHelp = c == "/clash"
-			});
-		}
-
-		Services.ContextMenu.OnMenuOpened += OnMenuOpened;
-		Services.Framework.Update += OnFrameworkUpdate;
-		Services.Chat.ChatMessage += OnChat;
-		_api.Active = _config.Visible;
-		_api.Start();
+		public string venue = "", me = "";
+		public bool canPlace, here;
+		public List<(string key, string label)> places = new();
+		public Night? night;
+		public int? count;
+		public bool countByPlugin;
 	}
 
-	public string AssemblyLocation { get; } = Assembly.GetExecutingAssembly().Location;
-	public string Name => "Venuekit";
+	public Plugin(IDalamudPluginInterface pi)
+	{
+		pi.Create<Services>();
+		_version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
+		Configuration? c = null;
+		try { c = pi.GetPluginConfig() as Configuration; } catch (Exception e) { Services.Log.Warning("Old settings could not be read: " + e.Message); }
+		_cfg = c ?? new Configuration();
+		if (_cfg.Version < 2) { _cfg.Version = 2; _cfg.Key = ""; }   // settings of the old browser plugin
+		if (string.IsNullOrEmpty(_cfg.Salt)) _cfg.Salt = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+		_seen = new HashSet<string>(_cfg.Seen ?? new List<string>());
+		Save();
+
+		_api = new VenuekitApi(_cfg.BaseUrl, _version);
+		foreach (string cmd in Commands)
+			Services.CommandManager.AddHandler(cmd, new CommandInfo(OnCommand) { HelpMessage = "Open the Venuekit staff window.", ShowInHelp = cmd == "/venuekit" });
+		Services.PluginInterface.UiBuilder.Draw += Draw;
+		Services.PluginInterface.UiBuilder.OpenMainUi += Toggle;
+		Services.PluginInterface.UiBuilder.OpenConfigUi += Toggle;
+		Services.Framework.Update += OnUpdate;
+	}
 
 	public void Dispose()
 	{
-		Services.ContextMenu.OnMenuOpened -= OnMenuOpened;
-		Services.Framework.Update -= OnFrameworkUpdate;
-		Services.Chat.ChatMessage -= OnChat;
-		foreach (string c in _commands) Services.CommandManager.RemoveHandler(c);
+		Services.Framework.Update -= OnUpdate;
+		Services.PluginInterface.UiBuilder.Draw -= Draw;
+		Services.PluginInterface.UiBuilder.OpenMainUi -= Toggle;
+		Services.PluginInterface.UiBuilder.OpenConfigUi -= Toggle;
+		foreach (string cmd in Commands) Services.CommandManager.RemoveHandler(cmd);
 		_api.Dispose();
-		_overlay?.Dispose();
-		_renderProcess?.Dispose();
-		WndProcHandler.Shutdown();
-		DxHandler.Shutdown();
-		_dependencyManager.Dispose();
 	}
 
-	private void Save() => Services.PluginInterface.SavePluginConfig(_config);
-
-	private string StartUrl(string extra = "")
+	private void Save()
 	{
-		string url = _config.BaseUrl.TrimEnd('/') + "/cards?overlay=1&plug=" + _config.Key;
-		if (_charName != "" && _charWorld != "")
-			url += "&ch=" + Uri.EscapeDataString(_charName) + "&w=" + Uri.EscapeDataString(_charWorld);
-		return url + extra;
+		lock (_seen) _cfg.Seen = _seen.ToList();
+		Services.PluginInterface.SavePluginConfig(_cfg);
 	}
 
-	// ---------------- browser window (from Browsingway) ----------------
-	private void DependenciesReady()
-	{
-		DxHandler.Initialise(Services.PluginInterface);
-		WndProcHandler.Initialise(DxHandler.WindowHandle);
-		WndProcHandler.WndProcMessage += OnWndProc;
+	private void OnCommand(string cmd, string args) => Toggle();
+	private void Toggle() { _open = !_open; if (_open) _nextInfo = DateTime.MinValue; }
+	private bool Linked => _cfg.Key != "";
 
-		int pid = Process.GetCurrentProcess().Id;
-		_renderProcess = new RenderProcess(pid, _pluginDir, _pluginConfigDir, _dependencyManager, Services.PluginLog);
-		_renderProcess.Rpc!.RendererReady += msg =>
+	// ====================== PLACE ======================
+	private static readonly Dictionary<ushort, string> District = new();
+	static Plugin()
+	{
+		void Add(string d, params ushort[] ids) { foreach (ushort i in ids) District[i] = d; }
+		Add("mist", 339, 282, 283, 284, 384, 423, 608);
+		Add("lavender", 340, 342, 343, 344, 385, 425, 609);
+		Add("goblet", 341, 345, 346, 347, 386, 424, 610);
+		Add("shirogane", 641, 649, 650, 651, 652, 653, 655);
+		Add("empyreum", 979, 980, 981, 982, 983, 984, 999);
+	}
+	private static readonly Dictionary<string, string> DistrictName = new()
+	{
+		["mist"] = "Mist", ["lavender"] = "Lavender Beds", ["goblet"] = "The Goblet", ["shirogane"] = "Shirogane", ["empyreum"] = "Empyreum"
+	};
+
+	private unsafe void UpdatePlace()
+	{
+		_place = ""; _placeLabel = "";
+		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
+		if (me == null) return;
+		if (!District.TryGetValue((ushort)Services.ClientState.TerritoryType, out string? d)) return;
+		HousingManager* hm = HousingManager.Instance();
+		if (hm == null || !hm->IsInside()) return;
+		int ward = hm->GetCurrentWard() + 1, plot = hm->GetCurrentPlot(), div = hm->GetCurrentDivision(), room = hm->GetCurrentRoom();
+		if (ward <= 0) return;
+		uint world = me.CurrentWorld.RowId;
+		string p = plot < 0 ? "m" + (-plot) : (plot + 1).ToString();
+		_place = $"w{world}-{d}-{ward}-{p}-{div}-{Math.Max(0, room)}";
+		string wn = me.CurrentWorld.ValueNullable?.Name.ExtractText() ?? "";
+		string where = plot < 0 ? $"Apartment {room}" : room > 0 ? $"Plot {plot + 1}, Room {room}" : $"Plot {plot + 1}";
+		_placeLabel = $"{DistrictName[d]} · Ward {ward} · {where}" + (wn != "" ? $" ({wn})" : "");
+	}
+
+	// ====================== LOOP (framework thread) ======================
+	private void OnUpdate(IFramework fw)
+	{
+		DateTime now = DateTime.UtcNow;
+		if (now < _nextCount && !(_open && now >= _nextInfo)) return;
+		if (!Services.ClientState.IsLoggedIn || Services.ObjectTable.LocalPlayer == null) return;
+		string before = _place;
+		UpdatePlace();
+		if (!Linked) { _nextCount = now.AddSeconds(CountEverySec); return; }
+
+		// ask the server again: every 5 min, when the window is opened, or when the place changed
+		if (!_busy && (now >= _nextInfo || before != _place)) { _nextInfo = now.AddSeconds(InfoEverySec); RefreshInfo(); }
+
+		if (now < _nextCount) return;
+		_nextCount = now.AddSeconds(CountEverySec);
+		Info? info = _info;
+		long unix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+		if (!_cfg.CountGuests || info?.night == null || !info.here || _infoPlace != _place) return;
+		if (unix < info.night.start - 1800 || unix > info.night.end + 3600) return;
+		CountGuests(info.night.night);
+		if (!_busy && now >= _nextSend && _seen.Count != _cfg.Sent && _seen.Count > 0) { _nextSend = now.AddSeconds(SendEverySec); SendCount(info.night.night, _seen.Count); }
+	}
+
+	private static string Sha(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
+
+	// every player in sight (not you, not members of your venue) – kept only as a salted hash, on this PC
+	private void CountGuests(string night)
+	{
+		if (_cfg.CountNight != night) { lock (_seen) _seen.Clear(); _cfg.CountNight = night; _cfg.Sent = -1; }
+		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
+		if (me == null) return;
+		int before = _seen.Count;
+		foreach (var o in Services.ObjectTable)
 		{
-			if (!msg.HasDxSharedTexturesSupport)
-			{
-				Services.PluginLog.Error("Could not initialize shared textures transport. Venuekit cannot show the window.");
-				return;
-			}
-			Services.Framework.RunOnFrameworkThread(CreateOverlay);
-		};
-		_renderProcess.Rpc.SetCursor += msg =>
+			if (o is not IPlayerCharacter pc || pc.GameObjectId == me.GameObjectId) continue;
+			string name = pc.Name.TextValue;
+			if (name == "" || _staff.Contains(Sha("vkig|" + name.Trim().ToLowerInvariant()))) continue;
+			lock (_seen) _seen.Add(Sha(_cfg.Salt + "|" + night + "|" + name + "@" + pc.HomeWorld.RowId));
+		}
+		if (_seen.Count != before) Save();
+	}
+
+	// ====================== SERVER ======================
+	private void Run(Func<Task> job)
+	{
+		_busy = true;
+		_ = Task.Run(async () =>
 		{
-			Services.Framework.RunOnFrameworkThread(() =>
-			{
-				Guid guid = new(msg.Guid.Span);
-				if (_overlay != null && _overlay.RenderGuid == guid) _overlay.SetCursor(msg.Cursor);
-			});
-		};
-		_renderProcess.Rpc.UpdateTexture += msg =>
+			try { await job(); }
+			catch (VenuekitApi.ApiException e) when (e.Auth) { _cfg.Key = ""; _info = null; Save(); _status = e.Message; }
+			catch (Exception e) { _status = e.Message; Services.Log.Warning(e.Message); }
+			finally { _busy = false; }
+		});
+	}
+
+	private void RefreshInfo()
+	{
+		string place = _place;
+		Run(async () =>
 		{
-			Services.Framework.RunOnFrameworkThread(() =>
+			JsonElement r = await _api.Call("plugStaffInfo", _cfg.Slug, _cfg.Key, place);
+			var i = new Info
 			{
-				Guid guid = new(msg.Guid.Span);
-				if (_overlay != null && _overlay.RenderGuid == guid) _overlay.SetTexture((IntPtr)msg.TextureHandle);
-			});
-		};
-		_renderProcess.Start();
+				venue = Str(r, "venue"), me = Str(r, "me"),
+				canPlace = Bool(r, "canPlace"), here = Bool(r, "here")
+			};
+			if (r.TryGetProperty("places", out var pl) && pl.ValueKind == JsonValueKind.Array)
+				foreach (var p in pl.EnumerateArray()) i.places.Add((Str(p, "key"), Str(p, "label")));
+			if (r.TryGetProperty("night", out var n) && n.ValueKind == JsonValueKind.Object)
+				i.night = new Night { night = Str(n, "night"), start = n.GetProperty("start").GetInt64(), end = n.GetProperty("end").GetInt64(), open = Str(n, "open"), close = Str(n, "close") };
+			if (r.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Object)
+			{ i.count = c.GetProperty("guests").GetInt32(); i.countByPlugin = Bool(c, "plugin"); }
+			var staff = new HashSet<string>();
+			if (r.TryGetProperty("staff", out var st) && st.ValueKind == JsonValueKind.Array)
+				foreach (var s in st.EnumerateArray()) staff.Add(s.GetString() ?? "");
+			_staff = staff;
+			_cfg.Venue = i.venue; _cfg.Me = i.me;
+			_infoPlace = place;
+			_info = i;
+			_status = "";
+		});
 	}
 
-	private void CreateOverlay()
+	private void SendCount(string night, int n)
 	{
-		if (_renderProcess is null) return;
-		_overlay?.Dispose();
-		_window.Url = _pendingUrl ?? StartUrl();
-		_pendingUrl = null;
-		_overlay = new Overlay(_renderProcess, _window, _pluginDir);
-		_overlay.Closed += (_, _) => SetVisible(false);
+		string place = _place;
+		Run(async () =>
+		{
+			JsonElement r = await _api.Call("plugStaffGuests", _cfg.Slug, _cfg.Key, night, n, place);
+			_cfg.Sent = n; Save();
+			Info? i = _info;
+			if (i != null) { i.count = r.GetProperty("guests").GetInt32(); i.countByPlugin = !Bool(r, "kept"); }
+		});
 	}
 
-	private (bool, long) OnWndProc(WindowsMessage msg, ulong wParam, long lParam)
+	private void Pair()
 	{
-		if (_overlay == null || _window.Hidden) return (false, 0);
-		return _overlay.WndProcMessage(msg, wParam, lParam);
+		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
+		string ch = me?.Name.TextValue ?? "", world = me?.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
+		string code = _code;
+		Run(async () =>
+		{
+			JsonElement r = await _api.Call("plugStaffPair", code, ch, world);
+			_cfg.Key = Str(r, "key"); _cfg.Slug = Str(r, "slug"); _cfg.Venue = Str(r, "venue"); _cfg.Me = Str(r, "me");
+			Save();
+			_code = ""; _status = ""; _nextInfo = DateTime.MinValue;
+			Services.Chat.Print($"[Venuekit] Connected to {_cfg.Venue} as {_cfg.Me}.");
+		});
 	}
 
-	private void SetVisible(bool visible)
+	private void SetPlace(bool remove)
 	{
-		_window.Hidden = !visible;
-		_config.Visible = visible;
-		_api.Active = visible;
+		string place = _place, label = _placeLabel;
+		Run(async () =>
+		{
+			await _api.Call("plugStaffPlace", _cfg.Slug, _cfg.Key, place, label, remove);
+			_nextInfo = DateTime.MinValue;
+		});
+	}
+
+	private void Unlink()
+	{
+		string slug = _cfg.Slug, key = _cfg.Key;
+		_cfg.Key = ""; _cfg.Slug = ""; _cfg.Venue = ""; _cfg.Me = ""; _info = null;
 		Save();
+		_ = Task.Run(async () => { try { await _api.Call("plugStaffUnlink", slug, key); } catch { } });
 	}
 
-	private void Toggle() => SetVisible(_window.Hidden);
+	private static string Str(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+	private static bool Bool(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
 
-	// open the window on a page (e.g. a duel). Before the browser is ready, it opens there later.
-	private void OpenUrl(string url)
+	// ====================== WINDOW ======================
+	private static readonly Vector4 Ice = new(0.55f, 0.85f, 1f, 1f), Fire = new(1f, 0.6f, 0.25f, 1f), Muted = new(0.65f, 0.65f, 0.7f, 1f), Good = new(0.45f, 0.9f, 0.55f, 1f);
+
+	private void Draw()
 	{
-		SetVisible(true);
-		if (_overlay == null) { _pendingUrl = url; return; }
-		_window.Url = url;
-		_overlay.Navigate(url);
-	}
-
-	private void OpenDuel(string id) => OpenUrl(StartUrl("&clash=" + Uri.EscapeDataString(id)));
-
-	private void Render()
-	{
-		_dependencyManager.Render();
-		RenderSettings();
-
-		ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(0, 0));
-		_renderProcess?.EnsureRenderProcessIsAlive();
-		_overlay?.Render();
-		ImGui.PopStyleVar();
-	}
-
-	// ---------------- settings (small ImGui window) ----------------
-	private void RenderSettings()
-	{
-		if (!_settingsOpen) return;
-		ImGui.SetNextWindowSize(new Vector2(420, 0), ImGuiCond.FirstUseEver);
-		if (!ImGui.Begin("Venuekit settings###vksettings", ref _settingsOpen, ImGuiWindowFlags.NoCollapse))
+		if (!_open) return;
+		ImGui.SetNextWindowSizeConstraints(new Vector2(380, 0), new Vector2(560, 900));
+		if (!ImGui.Begin("Venuekit###venuekit-staff", ref _open, ImGuiWindowFlags.AlwaysAutoResize))
 		{
 			ImGui.End();
 			return;
 		}
-
-		ImGui.TextWrapped(_api.Linked
-			? "Connected to Venuekit ✓" + (_charName != "" ? "  (" + _charName + " @ " + _charWorld + ")" : "")
-			: "Not connected yet – open the window with /clash and log in with Discord.");
-		ImGui.Separator();
-
-		bool vis = !_window.Hidden;
-		if (ImGui.Checkbox("Show the Venue Clash window", ref vis)) SetVisible(vis);
-
-		bool locked = _config.Locked;
-		if (ImGui.Checkbox("Lock position and size", ref locked)) { _config.Locked = locked; _window.Locked = locked; Save(); }
-
-		float zoom = _config.Zoom;
-		if (ImGui.SliderFloat("Zoom", ref zoom, 50f, 200f, "%.0f%%")) { _config.Zoom = zoom; _window.Zoom = zoom; Save(); _overlay?.Zoom(zoom); }
-
-		float op = _config.Opacity;
-		if (ImGui.SliderFloat("Opacity", ref op, 30f, 100f, "%.0f%%")) { _config.Opacity = op; _window.Opacity = op; Save(); }
-
-		bool muted = _config.Muted;
-		if (ImGui.Checkbox("Mute sounds", ref muted)) { _config.Muted = muted; _window.Muted = muted; Save(); _overlay?.Mute(muted); }
-
-		bool notes = _config.Notifications;
-		if (ImGui.Checkbox("Pop-up when somebody challenges me", ref notes)) { _config.Notifications = notes; Save(); }
-
-		bool chat = _config.ChatMessages;
-		if (ImGui.Checkbox("Message in the chat log too", ref chat)) { _config.ChatMessages = chat; Save(); }
-
-		ImGui.Separator();
-		if (ImGui.Button("Reload page")) OpenUrl(StartUrl());
-		ImGui.SameLine();
-		if (ImGui.Button("Open in my browser")) Process.Start(new ProcessStartInfo(_config.BaseUrl.TrimEnd('/') + "/cards") { UseShellExecute = true });
-		ImGui.SameLine();
-		if (ImGui.Button("Disconnect"))
-		{
-			_config.Key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-			Save();
-			_api.SetKey(_config.Key);
-			OpenUrl(StartUrl());
-			Print("Disconnected. Log in again in the Venue Clash window to connect.");
-		}
-
-		ImGui.Spacing();
-		ImGui.TextDisabled("Right-click a player → \"Challenge to Venue Clash\", or target them and type /clash duel.");
+		if (!Linked) DrawConnect(); else DrawMain();
+		string st = _status;
+		if (st != "") { ImGui.Spacing(); ImGui.PushTextWrapPos(360); ImGui.TextColored(Fire, st); ImGui.PopTextWrapPos(); }
 		ImGui.End();
 	}
 
-	// ---------------- character + in-game invites ----------------
-	private void OnFrameworkUpdate(Dalamud.Plugin.Services.IFramework framework)
+	private static void Wrapped(Vector4 col, string text)
 	{
-		long now = Environment.TickCount64;
-		if (now - _lastCharCheck < 2000) return;
-		_lastCharCheck = now;
-		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
-		string name = me?.Name.TextValue ?? "", world = me != null ? WorldName(me.HomeWorld.RowId, me.HomeWorld.ValueNullable?.Name.ExtractText()) : "";
-		if (name != _charName || world != _charWorld)
+		ImGui.PushTextWrapPos(360);
+		ImGui.TextColored(col, text);
+		ImGui.PopTextWrapPos();
+	}
+
+	private void DrawConnect()
+	{
+		ImGui.TextColored(Ice, "Connect to your Venuekit account");
+		Wrapped(Muted, "1. On venuekit.club log in to your venue > My profile > "Make a connect code".");
+		Wrapped(Muted, "2. Enter the code here:");
+		ImGui.SetNextItemWidth(160);
+		ImGui.InputText("##code", ref _code, 12);
+		ImGui.SameLine();
+		bool can = !_busy && _code.Replace("-", "").Trim().Length == 8 && Services.ObjectTable.LocalPlayer != null;
+		if (!can) ImGui.BeginDisabled();
+		if (ImGui.Button(_busy ? "Connecting…" : "Connect")) Pair();
+		if (!can) ImGui.EndDisabled();
+		ImGui.Spacing();
+		if (ImGui.SmallButton("Open venuekit.club")) OpenUrl(_cfg.BaseUrl);
+		ImGui.SameLine();
+		ImGui.TextColored(Muted, "v" + _version);
+	}
+
+	private void DrawMain()
+	{
+		Info? i = _info;
+		ImGui.TextColored(Ice, _cfg.Venue != "" ? _cfg.Venue : "Venuekit");
+		ImGui.SameLine();
+		ImGui.TextColored(Muted, "· " + _cfg.Me);
+		ImGui.Separator();
+		if (i == null) { ImGui.TextColored(Muted, _busy ? "Loading…" : "Waiting for the game…"); DrawFooter(); return; }
+
+		// where am I?
+		bool here = i.here && _infoPlace == _place;
+		if (here) ImGui.TextColored(Good, "You are at the venue.");
+		else if (_place != "") Wrapped(Muted, _placeLabel + " – not saved as your venue.");
+		else ImGui.TextColored(Muted, "Not at the venue.");
+		if (i.places.Count == 0)
+			Wrapped(Fire, i.canPlace ? "No venue location saved yet – stand inside your venue and press the button below." : "Your owner or a manager has not saved the venue location yet.");
+
+		if (i.canPlace && _place != "")
 		{
-			_charName = name;
-			_charWorld = world;
-			_api.SetCharacter(name, world);
+			bool saved = i.places.Any(p => p.key == _place);
+			if (_busy) ImGui.BeginDisabled();
+			if (!saved && ImGui.Button("Set this place as our venue")) SetPlace(false);
+			if (saved && ImGui.Button("Remove this place")) SetPlace(true);
+			if (_busy) ImGui.EndDisabled();
 		}
-	}
 
-	private static string WorldName(uint id, string? name) => id == 0 || string.IsNullOrEmpty(name) ? "" : name;
-
-	private void OnMenuOpened(IMenuOpenedArgs args)
-	{
-		if (args.MenuType != ContextMenuType.Default || args.Target is not MenuTargetDefault t) return;
-		string name = t.TargetName;
-		var hw = t.TargetHomeWorld;
-		if (string.IsNullOrEmpty(name) || hw.RowId == 0 || name == _charName) return;
-		string world = WorldName(hw.RowId, hw.ValueNullable?.Name.ExtractText());
-		if (world == "") return;
-		args.AddMenuItem(new MenuItem
+		ImGui.Spacing();
+		ImGui.Separator();
+		ImGui.TextColored(Ice, "Guest counter");
+		if (i.night == null) ImGui.TextColored(Muted, "The venue is not open right now.");
+		else
 		{
-			Name = "Challenge to Venue Clash",
-			PrefixChar = 'V',
-			PrefixColor = 37,
-			OnClicked = _ => Invite(name, world),
-		});
-		args.AddMenuItem(new MenuItem
-		{
-			Name = "Challenge to Sunset Showdown",
-			PrefixChar = 'V',
-			PrefixColor = 500,
-			OnClicked = _ => Invite(name, world, true),
-		});
-	}
-
-	private void Invite(string name, string world, bool showdown = false)
-	{
-		if (!_api.Linked)
-		{
-			Print("Connect Venuekit first: type /clash and log in with Discord.");
-			SetVisible(true);
-			return;
+			ImGui.Text($"Tonight: {i.night.open}–{i.night.close}");
+			bool counting = _cfg.CountGuests && here;
+			int mine = _cfg.CountNight == i.night.night ? _seen.Count : 0;
+			ImGui.Text($"Guests you have seen: {mine}");
+			if (i.count != null) { ImGui.SameLine(); ImGui.TextColored(Muted, $"· on Venuekit: {i.count}" + (i.countByPlugin ? "" : " (typed in)")); }
+			ImGui.TextColored(counting ? Good : Muted, counting ? "Counting…" : _cfg.CountGuests ? "Counts while you are at the venue." : "Paused.");
 		}
-		Print("Sending a " + (showdown ? "Sunset Showdown" : "Venue Clash") + " challenge to " + name + "…");
-		_ = Task.Run(async () =>
-		{
-			var (ok, id, error) = await _api.Invite(name, world, showdown);
-			await Services.Framework.RunOnFrameworkThread(() =>
-			{
-				if (ok)
-				{
-					_api.InviteSent();
-					Print((showdown ? "🌅" : "⚔") + " Challenge sent to " + name + "! Pick your " + (showdown ? "3" : "5") + " cards – the window opens now.");
-					if (showdown) OpenUrl(StartUrl("&sd=" + Uri.EscapeDataString(id))); else OpenDuel(id);
-				}
-				else PrintError(error);
-			});
-		});
+		bool cg = _cfg.CountGuests;
+		if (ImGui.Checkbox("Count guests automatically", ref cg)) { _cfg.CountGuests = cg; Save(); }
+		Wrapped(Muted, "Only the number is sent – never names. Members of your venue with their character name on Venuekit are not counted.");
+		DrawFooter();
 	}
 
-	private void OnNote(VenuekitApi.Note note)
+	private void DrawFooter()
 	{
-		Services.Framework.RunOnFrameworkThread(() =>
-		{
-			if (note.T != "duel" && note.T != "sd" && note.T != "sdgo") return;
-			bool sd = note.T != "duel";
-			string text = note.T == "sdgo" ? note.From + " is ready – your Sunset Showdown starts!" : note.From + " challenges you to " + (sd ? "Sunset Showdown!" : "Venue Clash!");
-			if (_config.ChatMessages) Print("⚔ " + text + " Type /clash accept to open it.");
-			_lastInvite = note.Id; _lastInviteSd = sd;
-			if (!_config.Notifications) return;
-			IActiveNotification n = Services.Notifications.AddNotification(new Notification
-			{
-				Title = "Venue Clash",
-				Content = text + "\nClick here to open the duel.",
-				Type = NotificationType.Info,
-				Minimized = false,
-				InitialDuration = TimeSpan.FromSeconds(30),
-			});
-			string id = note.Id;
-			n.Click += _ => { Services.Framework.RunOnFrameworkThread(() => { if (sd) OpenUrl(StartUrl("&sd=" + Uri.EscapeDataString(id))); else OpenDuel(id); }); n.DismissNow(); };
-		});
+		ImGui.Spacing();
+		ImGui.Separator();
+		if (ImGui.SmallButton("Open venuekit.club")) OpenUrl(_cfg.BaseUrl + "/" + _cfg.Slug);
+		ImGui.SameLine();
+		if (ImGui.SmallButton("Disconnect")) Unlink();
+		ImGui.SameLine();
+		ImGui.TextColored(Muted, "v" + _version);
 	}
 
-	private string _lastInvite = "";
-	private bool _lastInviteSd;
-
-	// ---------------- Sunset Showdown: the plugin rolls /random and reads the result ----------------
-	private string _rolledKey = "";
-	private long _rolledAt;
-
-	private void OnRollRequest(VenuekitApi.SdRequest q)
+	private static void OpenUrl(string url)
 	{
-		string key = q.Id + ":" + q.Round;
-		long now = Environment.TickCount64;
-		if (key == _rolledKey && now - _rolledAt < 45000) return;   // already rolled (Venuekit waits for the confirmation)
-		_rolledKey = key;
-		_rolledAt = now;
-		_wantMax = q.Max;
-		Services.Framework.RunOnFrameworkThread(() => SendRandom(q.Max));
+		try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
 	}
-
-	private static unsafe void SendRandom(int max)
-	{
-		if (max < 1 || max > 999) return;
-		var s = Utf8String.FromString("/random " + max);
-		UIModule.Instance()->ProcessChatBoxEntry(s);
-		s->Dtor(true);
-	}
-
-	private static readonly Regex _nums = new(@"\d+", RegexOptions.Compiled);
-	private static readonly Regex _range = new(@"\b1\s*[-–~]\s*(\d+)", RegexOptions.Compiled);
-	private int _wantMax;          // the /random we just sent (for the log)
-
-	// The result text differs per client language and patch ("You roll a 452 (out of 600)", "(1-600) …", German, French …).
-	// So: drop a "1-600" range start, then the roll is the smaller and the max the larger of the two numbers left.
-	internal static bool ParseRoll(string text, out int roll, out int max)
-	{
-		roll = max = 0;
-		var nums = new List<int>();
-		var rm = _range.Match(text);
-		string rest = text;
-		if (rm.Success) { nums.Add(int.Parse(rm.Groups[1].Value)); rest = text.Remove(rm.Index, rm.Length); }
-		foreach (Match x in _nums.Matches(rest)) if (int.TryParse(x.Value, out int n)) nums.Add(n);
-		if (nums.Count < 2) return false;   // /random without a number has no max
-		if (nums.Count > 2) { if (!rm.Success) return false; nums = nums.GetRange(0, 2); }
-		roll = Math.Min(nums[0], nums[1]); max = Math.Max(nums[0], nums[1]);
-		return roll >= 1 && max <= 999;
-	}
-
-	private void OnChat(Dalamud.Game.Chat.IHandleableChatMessage m)
-	{
-		try
-		{
-			if (!_api.Linked) return;
-			string text = m.Message.TextValue;
-			bool waiting = Environment.TickCount64 - _rolledAt < 60000 && _wantMax > 0;
-			int kind = (int)m.LogKind;
-			int roll, max;
-			if (m.LogKind != XivChatType.RandomNumber)
-			{
-				// fallback: a system line right after our /random that carries our max (never a player chat channel)
-				bool chatChannel = kind < 40 || (kind >= 101 && kind <= 107);
-				if (!waiting || chatChannel || !text.Contains(_wantMax.ToString())) return;
-				Services.PluginLog.Info($"[venuekit] roll? kind={kind} text={text}");
-				if (!ParseRoll(text, out roll, out max) || max != _wantMax) return;
-			}
-			else if (!ParseRoll(text, out roll, out max)) { Services.PluginLog.Info($"[venuekit] roll not read: {text}"); return; }
-			Services.PluginLog.Info($"[venuekit] roll {roll}/{max}: {text}");
-			string who;
-			var pp = m.Message.Payloads.OfType<PlayerPayload>().FirstOrDefault();
-			if (pp != null)
-			{
-				string w = pp.World.ValueNullable?.Name.ExtractText() ?? "";
-				if (w == "") return;
-				who = pp.PlayerName + "@" + w;
-			}
-			else
-			{
-				if (_charName == "" || _charWorld == "") return;
-				who = _charName + "@" + _charWorld;   // "You roll …"
-			}
-			var list = new List<(string, int, int)> { (who, roll, max) };
-			_ = Task.Run(() => _api.ReportRolls(list));
-		}
-		catch (Exception e) { Services.PluginLog.Warning("[venuekit] chat roll: " + e.Message); }
-	}
-
-	private void HandleCommand(string command, string rawArgs)
-	{
-		string[] args = rawArgs.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
-		string sub = args.Length > 0 ? args[0].ToLowerInvariant() : "";
-		switch (sub)
-		{
-			case "":
-				Toggle();
-				break;
-			case "duel":
-			case "challenge":
-				if (Services.TargetManager.Target is IPlayerCharacter pc && pc.Name.TextValue != _charName)
-				{
-					string w = WorldName(pc.HomeWorld.RowId, pc.HomeWorld.ValueNullable?.Name.ExtractText());
-					if (w != "") { Invite(pc.Name.TextValue, w); break; }
-				}
-				PrintError("Target a player first, then type /clash duel.");
-				break;
-			case "accept":
-				if (_lastInvite != "" && _lastInviteSd) OpenUrl(StartUrl("&sd=" + Uri.EscapeDataString(_lastInvite)));
-				else if (_lastInvite != "") OpenDuel(_lastInvite);
-				else PrintError("No open challenge right now.");
-				break;
-			case "settings":
-			case "config":
-				_settingsOpen = true;
-				break;
-			case "reload":
-				OpenUrl(StartUrl());
-				break;
-			default:
-				Print("/clash – open/close Venue Clash · /clash duel – challenge your target · /clash accept – open the last challenge · /clash settings");
-				break;
-		}
-	}
-
-	private static void Print(string msg) => Services.Chat.Print("[Venuekit] " + msg);
-	private static void PrintError(string msg) => Services.Chat.PrintError("[Venuekit] " + msg);
 }

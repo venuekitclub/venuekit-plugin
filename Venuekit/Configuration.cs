@@ -1,44 +1,23 @@
-﻿using Browsingway.Common.Ipc;
 using Dalamud.Configuration;
 
-namespace Browsingway;
+namespace Venuekit;
 
 [Serializable]
-internal class Configuration : IPluginConfiguration
+internal sealed class Configuration : IPluginConfiguration
 {
-	public int Version { get; set; } = 1;
-	// secret key that links this game install to a Venuekit album (made on first start, never shown)
-	public string Key = "";
-	public Guid WindowGuid = Guid.NewGuid();
-	public bool Visible;
-	public bool Locked;
-	public float Zoom = 100f;
-	public float Opacity = 100f;
-	public bool Muted;
-	public bool Notifications = true;
-	public bool ChatMessages = true;
+	public int Version { get; set; } = 2;
 	public string BaseUrl = "https://venuekit.club";
-}
 
-[Serializable]
-internal class InlayConfiguration
-{
-	public bool ClickThrough;
-	public int Framerate = 60;
-	public Guid Guid;
-	public bool Hidden;
-	public bool Locked;
-	public string Name = null!;
-	public float Opacity = 100f;
-	public bool TypeThrough;
-	public string Url = null!;
-	public float Zoom = 100f;
-	public bool Disabled;
-	public string CustomCss = "";
-	public bool Muted;
-	public bool ActOptimizations;
-	public bool Fullscreen;
-	public bool HideOutOfCombat;
-	public bool HideInPvP;
-	public int HideDelay = 0;
+	// link to a Venuekit member account (made with a one-time code from the website; the key is never shown)
+	public string Key = "";
+	public string Slug = "";
+	public string Venue = "";
+	public string Me = "";
+
+	// guest counter
+	public bool CountGuests = true;
+	public string Salt = "";            // random per install – names are only kept as salted hashes
+	public string CountNight = "";      // the night the hashes below belong to
+	public List<string> Seen = new();
+	public int Sent = -1;               // last number sent for CountNight
 }

@@ -1,18 +1,18 @@
 {
     "Name": "Venuekit",
     "Author": "Venuekit",
-    "Punchline": "Play Venue Clash – the trading card game of your favourite FFXIV venues – right in-game.",
-    "Description": "Venue Clash from venuekit.club in an in-game window: open packs, check your album and play duels without alt-tabbing.\nPlay Sunset Showdown in-game – the plugin rolls /random for you.\nRight-click a player → \"Challenge to Venue Clash\" (or /clash duel) to challenge them in-game – they get a pop-up and can join with one click.\n\nCommands: /clash · /clash duel · /clash accept · /clash settings\n\nThe in-game browser is based on Browsingway by Styr1x (GPL-3.0).",
+    "Punchline": "Staff tools for FFXIV venues that use venuekit.club – starting with an automatic guest counter.",
+    "Description": "The in-game companion for venue staff on venuekit.club.\n\nConnect it once to your Venuekit account with a code from the website (My profile > Make a connect code). Owners and managers stand inside the venue and save it as the venue location.\n\nGuest counter: while you are at your venue during opening hours, the plugin counts the players it sees and sends only the number to Venuekit – never names. Several staff members can run it at the same time; Venuekit keeps the highest count. Counts typed in by hand always win.\n\nCommands: /venuekit or /vk\n\nThis plugin never sends chat messages for you.",
     "RepoUrl": "https://github.com/venuekitclub/venuekit-plugin",
     "IconUrl": "https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/Venuekit/images/icon.png",
     "Tags": [
         "venue",
-        "cards",
-        "tcg",
-        "game",
+        "staff",
         "venuekit",
-        "clash",
+        "club",
+        "nightclub",
+        "guests",
         "social"
     ],
-    "Changelog": "- Asks the server only when needed: window open every 10 s, Showdown match every 1.5 s, window closed every 2 min (for challenges), logged out never.\n- Lighter polling (every 2 s with the window open, 1.5 s during a Showdown match).\n- \"Roll in-game\" now starts /random within a second while the Venuekit window is open.\n- Sunset Showdown: rolls are read reliably in every client language; practice games in the plugin window roll in-game too; faster polling during a match.\n- Sunset Showdown (beta): right-click a player → \"Challenge to Sunset Showdown\". The plugin rolls /random for you and reads the result.\n- Venue Clash window, in-game challenges via right-click and /clash duel"
+    "Changelog": "1.0.0 – new staff plugin.\n- The in-game Venue Clash browser window has been removed (play Venue Clash on venuekit.club/cards).\n- New: connect with a code from venuekit.club, save your venue location, automatic guest counter (number only, never names).\n- Commands: /venuekit or /vk"
 }

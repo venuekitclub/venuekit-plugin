@@ -1,22 +1,23 @@
-# Venuekit – in-game plugin for FFXIV (Dalamud)
+# Venuekit – staff plugin for FFXIV (Dalamud)
 
-Play **Venue Clash**, the trading card game of FFXIV venues on [venuekit.club](https://venuekit.club), right in-game.
+The in-game companion for venue staff on [venuekit.club](https://venuekit.club).
 
-- `/clash` – open / close the Venue Clash window
-- Right-click a player → **Challenge to Venue Clash** (or target them and type `/clash duel`)
-- `/clash accept` – open the last challenge you got · `/clash settings`
+- `/venuekit` or `/vk` – open the Venuekit window
+- **Connect** once with a code from the website (*My profile → Make a connect code*)
+- **Venue location** – owners and managers stand inside the venue and press *Set this place as our venue*
+- **Guest counter** – while you are at the venue during opening hours the plugin counts the players it sees
+  and sends **only the number** to Venuekit, never names. Names are kept on your PC only as salted hashes
+  (to count every guest once) and are reset every night. Members of your venue are not counted.
+
+The plugin never sends chat messages for you.
 
 ## Install
 1. In-game: `/xlsettings` → **Experimental** → **Custom Plugin Repositories**
 2. Add `https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/repo.json`, tick the box, save
 3. `/xlplugins` → search **Venuekit** → install
-4. Type `/clash` and log in with Discord once – done.
+4. Type `/vk` and enter your connect code.
 
-On the first start the plugin downloads the Chromium browser component (CefSharp, verified by SHA256).
-
-## Credits & license
-The in-game browser (render process, shared textures, input handling) is based on
-[Browsingway](https://github.com/Styr1x/Browsingway) by Styr1x, itself a fork of BrowserHost by ackwell.
-This plugin is licensed under the **GNU GPL v3** (see `LICENSE`). The Venuekit website and server are separate and not part of this repository.
+## License
+GNU GPL v3 (see `LICENSE`). The Venuekit website and server are separate and not part of this repository.
 
 Use of third-party tools is at your own risk and not supported by Square Enix.

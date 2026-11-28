@@ -1,8 +1,8 @@
 {
     "Name": "Venuekit",
     "Author": "Venuekit",
-    "Punchline": "Staff tools for FFXIV venues that use venuekit.club – starting with an automatic guest counter.",
-    "Description": "The in-game companion for venue staff on venuekit.club.\n\nConnect it once to your Venuekit account with a code from the website (My profile > Make a connect code). Owners and managers stand inside the venue and save it as the venue location.\n\nGuest counter: while you are at your venue during opening hours, the plugin counts the players it sees and sends only the number to Venuekit – never names. Several staff members can run it at the same time; Venuekit keeps the highest count. Counts typed in by hand always win.\n\nCommands: /venuekit or /vk\n\nThis plugin never sends chat messages for you.",
+    "Punchline": "Staff tools for FFXIV venues on venuekit.club – guest counter, shout reminders, door helper, raffles and stamp cards.",
+    "Description": "The in-game companion for venue staff on venuekit.club.\n\nConnect it once to your Venuekit account with a code from the website (My profile > Make a connect code). Owners and managers stand inside the venue and save it as the venue location.\n\n- Guest counter: while you are at your venue during opening hours, the plugin counts the players it sees and sends only the number – never names.\n- Shout reminders: the shout plan from the website (Staff > Shouts) pops up with a sound for whoever is on duty. One click copies the text – you paste it into the chat yourself.\n- Door helper: shows players who come in (only on your PC) and copies a welcome text.\n- Raffle helper: collects /random rolls from the chat, shows the ranking and the winner.\n- Stamp card: guests who linked their character on venuekit.club get tonight's stamp after about 15 minutes at the venue.\n\nCommands: /venuekit or /vk (/vk raffle, /vk door)\n\nThis plugin never sends chat messages for you.",
     "RepoUrl": "https://github.com/venuekitclub/venuekit-plugin",
     "IconUrl": "https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/Venuekit/images/icon.png",
     "Tags": [
@@ -12,7 +12,8 @@
         "club",
         "nightclub",
         "guests",
+        "raffle",
         "social"
     ],
-    "Changelog": "1.0.0 – new staff plugin.\n- The in-game Venue Clash browser window has been removed (play Venue Clash on venuekit.club/cards).\n- New: connect with a code from venuekit.club, save your venue location, automatic guest counter (number only, never names).\n- Commands: /venuekit or /vk"
+    "Changelog": "1.1.0\n- Shout reminders from the shout plan on venuekit.club (Staff > Shouts) – pop-up with sound, copy the text.\n- Door helper: new guests at the venue (only on your PC) + welcome text to copy.\n- Raffle helper: collects /random rolls, ranking, winner, texts to copy.\n- Stamp card: guests with a linked character get their stamp automatically after ~15 minutes.\n\n1.0.0\n- New staff plugin: connect with a code, venue location, automatic guest counter (number only). The in-game Venue Clash window was removed."
 }

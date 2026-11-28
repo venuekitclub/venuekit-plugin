@@ -801,7 +801,7 @@ public sealed class Plugin : IDalamudPlugin
 			if (inv == null) return list;
 			for (int b = 0; b < 4; b++)
 			{
-				var c = inv->GetInventoryContainer(InventoryType.Inventory1 + b);
+				var c = inv->GetInventoryContainer((InventoryType)((int)InventoryType.Inventory1 + b));
 				if (c == null) continue;
 				for (int i = 0; i < c->Size; i++)
 				{

@@ -1,0 +1,23 @@
+# Venuekit – staff plugin for FFXIV (Dalamud)
+
+The in-game companion for venue staff on [venuekit.club](https://venuekit.club).
+
+- `/venuekit` or `/vk` – open the Venuekit window
+- **Connect** once with a code from the website (*My profile → Make a connect code*)
+- **Venue location** – owners and managers stand inside the venue and press *Set this place as our venue*
+- **Guest counter** – while you are at the venue during opening hours the plugin counts the players it sees
+  and sends **only the number** to Venuekit, never names. Names are kept on your PC only as salted hashes
+  (to count every guest once) and are reset every night. Members of your venue are not counted.
+
+The plugin never sends chat messages for you.
+
+## Install
+1. In-game: `/xlsettings` → **Experimental** → **Custom Plugin Repositories**
+2. Add `https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/repo.json`, tick the box, save
+3. `/xlplugins` → search **Venuekit** → install
+4. Type `/vk` and enter your connect code.
+
+## License
+GNU GPL v3 (see `LICENSE`). The Venuekit website and server are separate and not part of this repository.
+
+Use of third-party tools is at your own risk and not supported by Square Enix.

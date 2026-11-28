@@ -1,0 +1,798 @@
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Game.Command;
+using Dalamud.Game.Text;
+using Dalamud.Game.Text.SeStringHandling.Payloads;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI;
+using System.Diagnostics;
+using System.Numerics;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Venuekit;
+
+// Venuekit staff plugin – /venuekit or /vk
+//  • connect one or more venues (staff often work at 3–4 venues) with a one-time code from each venue's website
+//  • the venue you are standing in is detected by its saved location – only that venue counts guests / gives stamps
+//  • guest counter: counts the players seen at the venue during opening hours – only the NUMBER is sent
+//  • shout reminders: the shout plans of all your venues pop up when you are on duty (text is copied, never sent)
+//  • door helper: new guests at the venue (local only) – one click targets them for your own welcome macros
+//  • raffle helper: collects /random rolls from the chat, ranking + winner
+//  • stamps: guests who linked their character on venuekit.club get their stamp after ~15 min at the venue
+//    (the plugin only gets hashes of linked characters and reports only matches)
+// The plugin never sends chat messages by itself.
+public sealed class Plugin : IDalamudPlugin
+{
+	private static readonly string[] Commands = { "/venuekit", "/vk" };
+	private const double TickSec = 10, SendEverySec = 300, InfoEverySec = 300;
+	private const int MaxVenues = 8;
+
+	private readonly Configuration _cfg;
+	private readonly VenuekitApi _api;
+	private readonly string _version;
+	private bool _open;
+
+	private volatile string _status = "";
+	private volatile bool _busy;
+	private string _code = "";
+	private bool _adding;                         // "Connect another venue" form open
+	private string _view = "";                    // slug of the venue shown in the Venue tab
+	private string _lastActive = "";
+	private DateTime _nextInfo = DateTime.MinValue, _nextTick = DateTime.MinValue, _nextSend = DateTime.MinValue;
+
+	// runtime state per connected venue
+	private sealed class Live
+	{
+		public Info? info;
+		public string infoPlace = "";
+		public HashSet<string> staff = new();
+		public HashSet<string> seen = new();
+		public readonly Dictionary<string, long> stampFirst = new();
+		public readonly List<string> stamped = new();
+	}
+	private readonly Dictionary<string, Live> _live = new();
+	private Live L(Link l) { if (!_live.TryGetValue(l.Slug, out var x)) { x = new Live { seen = new HashSet<string>(l.Seen) }; _live[l.Slug] = x; } return x; }
+
+	// current place (updated on the framework thread)
+	private string _place = "", _placeLabel = "";
+	private string _myName = "", _myWorld = "";
+
+	private sealed class Night { public string night = ""; public long start, end; public string open = "", close = ""; }
+	private sealed class Shift { public string area = "", pos = "", from = "", to = ""; }
+	private sealed class Shout { public string id = "", text = ""; public List<long> due = new(); }
+	private sealed class Info
+	{
+		public string venue = "", me = "";
+		public bool canPlace, here;
+		public List<(string key, string label)> places = new();
+		public Night? night;
+		public int? count;
+		public bool countByPlugin;
+		public List<Shift> shifts = new();
+		public List<Shout> shouts = new();
+		public bool stampsOn;
+		public int stampMin = 900;
+		public HashSet<string> chars = new();
+	}
+
+	public Plugin(IDalamudPluginInterface pi)
+	{
+		pi.Create<Services>();
+		_version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
+		Configuration? c = null;
+		try { c = pi.GetPluginConfig() as Configuration; } catch (Exception e) { Services.Log.Warning("Old settings could not be read: " + e.Message); }
+		_cfg = c ?? new Configuration();
+		if (_cfg.Version < 2) { _cfg.Key = ""; }   // settings of the old browser plugin
+		_cfg.Links ??= new(); _cfg.ShoutsDone ??= new(); _cfg.Seen ??= new();
+		if (_cfg.Key != "" && _cfg.Slug != "" && !_cfg.Links.Any(l => l.Slug == _cfg.Slug))   // 1.x: one venue → list
+			_cfg.Links.Add(new Link { Key = _cfg.Key, Slug = _cfg.Slug, Venue = _cfg.Venue, Me = _cfg.Me, CountNight = _cfg.CountNight, Seen = _cfg.Seen.ToList(), Sent = _cfg.Sent });
+		_cfg.Key = ""; _cfg.Slug = ""; _cfg.Seen = new();
+		_cfg.Version = 3;
+		foreach (var l in _cfg.Links) { l.Seen ??= new(); l.StampDone ??= new(); }
+		if (string.IsNullOrEmpty(_cfg.Salt)) _cfg.Salt = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+		_view = _cfg.Links.FirstOrDefault()?.Slug ?? "";
+		Save();
+
+		_api = new VenuekitApi(_cfg.BaseUrl, _version);
+		foreach (string cmd in Commands)
+			Services.CommandManager.AddHandler(cmd, new CommandInfo(OnCommand) { HelpMessage = "Open the Venuekit staff window.", ShowInHelp = cmd == "/venuekit" });
+		Services.PluginInterface.UiBuilder.Draw += Draw;
+		Services.PluginInterface.UiBuilder.OpenMainUi += Toggle;
+		Services.PluginInterface.UiBuilder.OpenConfigUi += Toggle;
+		Services.Framework.Update += OnUpdate;
+		Services.Chat.ChatMessage += OnChat;
+	}
+
+	public void Dispose()
+	{
+		Services.Chat.ChatMessage -= OnChat;
+		Services.Framework.Update -= OnUpdate;
+		Services.PluginInterface.UiBuilder.Draw -= Draw;
+		Services.PluginInterface.UiBuilder.OpenMainUi -= Toggle;
+		Services.PluginInterface.UiBuilder.OpenConfigUi -= Toggle;
+		foreach (string cmd in Commands) Services.CommandManager.RemoveHandler(cmd);
+		_api.Dispose();
+	}
+
+	private void Save()
+	{
+		foreach (var l in _cfg.Links) if (_live.TryGetValue(l.Slug, out var x)) lock (x.seen) l.Seen = x.seen.ToList();
+		Services.PluginInterface.SavePluginConfig(_cfg);
+	}
+
+	private void OnCommand(string cmd, string args)
+	{
+		string a = args.Trim().ToLowerInvariant();
+		if (a == "raffle") { _open = true; _tab = 3; return; }
+		if (a == "door") { _open = true; _tab = 2; return; }
+		Toggle();
+	}
+	private void Toggle() { _open = !_open; if (_open) _nextInfo = DateTime.MinValue; }
+	private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+	private static string Clock(long unix) => DateTimeOffset.FromUnixTimeSeconds(unix).ToLocalTime().ToString("HH:mm");
+
+	// the connected venue whose saved location you are standing in
+	private Link? Active => _cfg.Links.FirstOrDefault(l => { var x = L(l); return x.info != null && x.info.here && x.infoPlace == _place && _place != ""; });
+
+	// ====================== PLACE ======================
+	private static readonly Dictionary<ushort, string> District = new();
+	static Plugin()
+	{
+		void Add(string d, params ushort[] ids) { foreach (ushort i in ids) District[i] = d; }
+		Add("mist", 339, 282, 283, 284, 384, 423, 608);
+		Add("lavender", 340, 342, 343, 344, 385, 425, 609);
+		Add("goblet", 341, 345, 346, 347, 386, 424, 610);
+		Add("shirogane", 641, 649, 650, 651, 652, 653, 655);
+		Add("empyreum", 979, 980, 981, 982, 983, 984, 999);
+	}
+	private static readonly Dictionary<string, string> DistrictName = new()
+	{
+		["mist"] = "Mist", ["lavender"] = "Lavender Beds", ["goblet"] = "The Goblet", ["shirogane"] = "Shirogane", ["empyreum"] = "Empyreum"
+	};
+
+	private unsafe void UpdatePlace()
+	{
+		_place = ""; _placeLabel = "";
+		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
+		if (me == null) return;
+		_myName = me.Name.TextValue;
+		_myWorld = me.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
+		if (!District.TryGetValue((ushort)Services.ClientState.TerritoryType, out string? d)) return;
+		HousingManager* hm = HousingManager.Instance();
+		if (hm == null || !hm->IsInside()) return;
+		int ward = hm->GetCurrentWard() + 1, plot = hm->GetCurrentPlot(), div = hm->GetCurrentDivision(), room = hm->GetCurrentRoom();
+		if (ward <= 0) return;
+		uint world = me.CurrentWorld.RowId;
+		string p = plot < 0 ? "m" + (-plot) : (plot + 1).ToString();
+		_place = $"w{world}-{d}-{ward}-{p}-{div}-{Math.Max(0, room)}";
+		string wn = me.CurrentWorld.ValueNullable?.Name.ExtractText() ?? "";
+		string where = plot < 0 ? $"Apartment {room}" : room > 0 ? $"Plot {plot + 1}, Room {room}" : $"Plot {plot + 1}";
+		_placeLabel = $"{DistrictName[d]} · Ward {ward} · {where}" + (wn != "" ? $" ({wn})" : "");
+	}
+
+	// ====================== LOOP (framework thread) ======================
+	private void OnUpdate(IFramework fw)
+	{
+		DateTime now = DateTime.UtcNow;
+		if (now < _nextTick && !(_open && now >= _nextInfo)) return;
+		if (!Services.ClientState.IsLoggedIn || Services.ObjectTable.LocalPlayer == null) return;
+		string before = _place;
+		UpdatePlace();
+		if (_cfg.Links.Count == 0) { _nextTick = now.AddSeconds(TickSec); return; }
+
+		// ask the server again: every 5 min, when the window is opened, or when the place changed
+		if (!_busy && (now >= _nextInfo || before != _place)) { _nextInfo = now.AddSeconds(InfoEverySec); RefreshInfo(); }
+
+		if (now < _nextTick) return;
+		_nextTick = now.AddSeconds(TickSec);
+		foreach (var l in _cfg.Links.ToList()) CheckShouts(l);
+		Link? act = Active;
+		if (act != null && act.Slug != _lastActive) _view = act.Slug;   // walked into one of your venues → show it
+		_lastActive = act?.Slug ?? "";
+		if (act == null) return;
+		var x = L(act);
+		Info info = x.info!;
+		bool open = info.night != null && Now >= info.night.start - 1800 && Now <= info.night.end + 3600;
+		ScanPlayers(act, x, info, open);
+		if (open && _cfg.CountGuests && !_busy && now >= _nextSend && x.seen.Count != act.Sent && x.seen.Count > 0)
+		{ _nextSend = now.AddSeconds(SendEverySec); SendCount(act, info.night!.night, x.seen.Count); }
+	}
+
+	private static string Sha(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
+
+	// ====================== PLAYERS AROUND (count · door · stamps) ======================
+	private sealed class Arrival { public string name = "", world = ""; public long at; public bool done; }
+	private readonly List<Arrival> _arrivals = new();
+	private readonly HashSet<string> _doorSeen = new();       // names – memory only, never saved or sent
+	private string _doorKey = "";
+	private bool _doorPrimed;                                 // the first look after arriving: whoever is there already is not "new"
+
+	private void ScanPlayers(Link l, Live x, Info info, bool open)
+	{
+		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
+		if (me == null) return;
+		string night = info.night?.night ?? DateTime.Now.ToString("yyyy-MM-dd");
+		if (open && l.CountNight != night) { lock (x.seen) x.seen.Clear(); l.CountNight = night; l.Sent = -1; }
+		if (_doorKey != l.Slug + "|" + night) { _doorKey = l.Slug + "|" + night; _doorSeen.Clear(); _doorPrimed = false; _arrivals.Clear(); }
+		if (l.StampNight != night) { l.StampNight = night; l.StampDone.Clear(); x.stampFirst.Clear(); lock (x.stamped) x.stamped.Clear(); }
+		int before = x.seen.Count;
+		long now = Now;
+		bool first = !_doorPrimed;
+		_doorPrimed = true;
+		foreach (var o in Services.ObjectTable)
+		{
+			if (o is not IPlayerCharacter pc || pc.GameObjectId == me.GameObjectId) continue;
+			string name = pc.Name.TextValue;
+			if (name == "" || x.staff.Contains(Sha("vkig|" + name.Trim().ToLowerInvariant()))) continue;
+			string world = pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
+			if (open && _cfg.CountGuests) lock (x.seen) x.seen.Add(Sha(_cfg.Salt + "|" + l.Slug + "|" + night + "|" + name + "@" + pc.HomeWorld.RowId));
+
+			string dk = name + "@" + world;
+			if (_cfg.DoorHelper && _doorSeen.Add(dk) && !first)
+			{
+				_arrivals.Insert(0, new Arrival { name = name, world = world, at = now });
+				if (_arrivals.Count > 50) _arrivals.RemoveAt(_arrivals.Count - 1);
+				if (_cfg.DoorChat) Services.Chat.Print($"[Venuekit] New guest: {name} ({world})");
+			}
+			else if (!_cfg.DoorHelper) _doorSeen.Add(dk);
+
+			if (open && info.stampsOn && world != "")
+			{
+				string ch = Sha("vkch|" + name.Trim().ToLowerInvariant() + "@" + world.ToLowerInvariant());
+				if (info.chars.Contains(ch) && !l.StampDone.Contains(ch))
+				{
+					if (!x.stampFirst.TryGetValue(ch, out long f)) x.stampFirst[ch] = now;
+					else if (now - f >= info.stampMin) { l.StampDone.Add(ch); Save(); ReportStamp(l, night, ch, name); }
+				}
+			}
+		}
+		if (x.seen.Count != before) Save();
+	}
+
+	// ====================== SHOUT REMINDERS ======================
+	private sealed class Pending { public string key = "", text = "", venue = ""; public long due; }
+	private readonly List<Pending> _pending = new();
+	private long _snoozeUntil;
+
+	private void CheckShouts(Link l)
+	{
+		Info? info = L(l).info;
+		if (info?.night == null) return;
+		long now = Now;
+		foreach (var s in info.shouts)
+			foreach (long d in s.due)
+			{
+				string key = l.Slug + "|" + info.night.night + "|" + s.id + "|" + d;
+				if (d > now || now - d > 600 || _cfg.ShoutsDone.Contains(key) || _pending.Any(p => p.key == key)) continue;
+				_pending.Add(new Pending { key = key, text = s.text, due = d, venue = l.Venue });
+				if (_cfg.ShoutSound) PlaySound();
+			}
+		if (_cfg.ShoutsDone.Count > 300) _cfg.ShoutsDone.RemoveRange(0, _cfg.ShoutsDone.Count - 300);
+	}
+
+	private static void PlaySound()
+	{
+		try { UIGlobals.PlayChatSoundEffect(6); } catch (Exception e) { Services.Log.Warning("sound: " + e.Message); }
+	}
+
+	private void ShoutDone(Pending p)
+	{
+		_pending.Remove(p);
+		_cfg.ShoutsDone.Add(p.key);
+		Save();
+	}
+
+	// ====================== RAFFLE ======================
+	private sealed class Roll { public string who = "", name = ""; public int roll; public long at; }
+	private bool _raffleOn;
+	private readonly List<Roll> _rolls = new();
+	private static readonly Regex Nums = new(@"\d+", RegexOptions.Compiled);
+	private static readonly Regex Range = new(@"\b1\s*[-–~]\s*(\d+)", RegexOptions.Compiled);
+
+	// the result text differs per client language: drop a "1-600" range start, then the roll is the smaller, the max the larger number
+	internal static bool ParseRoll(string text, out int roll, out int max)
+	{
+		roll = max = 0;
+		var nums = new List<int>();
+		var rm = Range.Match(text);
+		string rest = text;
+		if (rm.Success) { nums.Add(int.Parse(rm.Groups[1].Value)); rest = text.Remove(rm.Index, rm.Length); }
+		foreach (Match x in Nums.Matches(rest)) if (int.TryParse(x.Value, out int n)) nums.Add(n);
+		if (nums.Count < 2) return false;
+		if (nums.Count > 2) { if (!rm.Success) return false; nums = nums.GetRange(0, 2); }
+		roll = Math.Min(nums[0], nums[1]); max = Math.Max(nums[0], nums[1]);
+		return roll >= 1 && max <= 999;
+	}
+
+	private void OnChat(Dalamud.Game.Chat.IHandleableChatMessage m)
+	{
+		try
+		{
+			if (!_raffleOn || m.LogKind != XivChatType.RandomNumber) return;
+			string text = m.Message.TextValue;
+			if (!ParseRoll(text, out int roll, out int max)) return;
+			if (_cfg.RaffleMax > 0 && max != _cfg.RaffleMax) return;
+			string name, world;
+			var pp = m.Message.Payloads.OfType<PlayerPayload>().FirstOrDefault();
+			if (pp != null) { name = pp.PlayerName; world = pp.World.ValueNullable?.Name.ExtractText() ?? ""; }
+			else { name = _myName; world = _myWorld; }   // "You roll …"
+			if (name == "") return;
+			string who = name + "@" + world;
+			lock (_rolls)
+			{
+				if (_rolls.Any(r => r.who == who)) return;   // only the first roll counts
+				_rolls.Add(new Roll { who = who, name = name, roll = roll, at = Now });
+			}
+		}
+		catch (Exception e) { Services.Log.Warning("raffle: " + e.Message); }
+	}
+
+	// ====================== SERVER ======================
+	private void Run(Func<Task> job)
+	{
+		_busy = true;
+		_ = Task.Run(async () =>
+		{
+			try { await job(); }
+			catch (Exception e) { _status = e.Message; Services.Log.Warning(e.Message); }
+			finally { _busy = false; }
+		});
+	}
+
+	// the login of a venue ended (owner removed you, logged out everywhere …) → only that venue is disconnected
+	private void Dropped(Link l, string msg)
+	{
+		Services.Framework.RunOnFrameworkThread(() =>
+		{
+			_cfg.Links.Remove(l); _live.Remove(l.Slug);
+			if (_view == l.Slug) _view = _cfg.Links.FirstOrDefault()?.Slug ?? "";
+			Save();
+			_status = l.Venue + ": " + msg;
+		});
+	}
+
+	private void RefreshInfo()
+	{
+		string place = _place;
+		var links = _cfg.Links.ToList();
+		Run(async () =>
+		{
+			string err = "";
+			foreach (var l in links)
+			{
+				try { await RefreshOne(l, place); }
+				catch (VenuekitApi.ApiException e) when (e.Auth) { Dropped(l, e.Message); }
+				catch (Exception e) { err = l.Venue + ": " + e.Message; Services.Log.Warning(err); }
+			}
+			_status = err;
+		});
+	}
+
+	private async Task RefreshOne(Link l, string place)
+	{
+		JsonElement r = await _api.Call("plugStaffInfo", l.Slug, l.Key, place);
+		var i = new Info { venue = Str(r, "venue"), me = Str(r, "me"), canPlace = Bool(r, "canPlace"), here = Bool(r, "here") };
+		if (r.TryGetProperty("places", out var pl) && pl.ValueKind == JsonValueKind.Array)
+			foreach (var p in pl.EnumerateArray()) i.places.Add((Str(p, "key"), Str(p, "label")));
+		if (r.TryGetProperty("night", out var n) && n.ValueKind == JsonValueKind.Object)
+			i.night = new Night { night = Str(n, "night"), start = n.GetProperty("start").GetInt64(), end = n.GetProperty("end").GetInt64(), open = Str(n, "open"), close = Str(n, "close") };
+		if (r.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Object)
+		{ i.count = c.GetProperty("guests").GetInt32(); i.countByPlugin = Bool(c, "plugin"); }
+		if (r.TryGetProperty("shifts", out var sh) && sh.ValueKind == JsonValueKind.Array)
+			foreach (var x in sh.EnumerateArray()) i.shifts.Add(new Shift { area = Str(x, "area"), pos = Str(x, "pos"), from = Str(x, "from"), to = Str(x, "to") });
+		if (r.TryGetProperty("shouts", out var so) && so.ValueKind == JsonValueKind.Array)
+			foreach (var x in so.EnumerateArray())
+			{
+				var s = new Shout { id = Str(x, "id"), text = Str(x, "text") };
+				if (x.TryGetProperty("due", out var d) && d.ValueKind == JsonValueKind.Array) foreach (var t in d.EnumerateArray()) s.due.Add(t.GetInt64());
+				i.shouts.Add(s);
+			}
+		if (r.TryGetProperty("stamps", out var st) && st.ValueKind == JsonValueKind.Object && Bool(st, "on"))
+		{
+			i.stampsOn = true;
+			if (st.TryGetProperty("min", out var mn) && mn.ValueKind == JsonValueKind.Number) i.stampMin = mn.GetInt32();
+			if (st.TryGetProperty("chars", out var ch) && ch.ValueKind == JsonValueKind.Array) foreach (var h in ch.EnumerateArray()) i.chars.Add(h.GetString() ?? "");
+		}
+		var staff = new HashSet<string>();
+		if (r.TryGetProperty("staff", out var sf) && sf.ValueKind == JsonValueKind.Array)
+			foreach (var s in sf.EnumerateArray()) staff.Add(s.GetString() ?? "");
+		await Services.Framework.RunOnFrameworkThread(() =>
+		{
+			var x = L(l);
+			x.staff = staff; x.infoPlace = place; x.info = i;
+			l.Venue = i.venue; l.Me = i.me;
+		});
+	}
+
+	private void SendCount(Link l, string night, int n)
+	{
+		string place = _place;
+		Run(async () =>
+		{
+			try
+			{
+				JsonElement r = await _api.Call("plugStaffGuests", l.Slug, l.Key, night, n, place);
+				l.Sent = n; Save();
+				Info? i = L(l).info;
+				if (i != null) { i.count = r.GetProperty("guests").GetInt32(); i.countByPlugin = !Bool(r, "kept"); }
+			}
+			catch (VenuekitApi.ApiException e) when (e.Auth) { Dropped(l, e.Message); }
+		});
+	}
+
+	// stamps go out on their own (not blocked by other requests); on a network error they are tried again later
+	private void ReportStamp(Link l, string night, string hash, string name)
+	{
+		string place = _place;
+		var x = L(l);
+		_ = Task.Run(async () =>
+		{
+			try
+			{
+				JsonElement r = await _api.Call("plugStaffStamp", l.Slug, l.Key, night, hash, place);
+				if (Bool(r, "stamped")) lock (x.stamped) x.stamped.Insert(0, name);
+			}
+			catch (VenuekitApi.ApiException e) { Services.Log.Info("stamp: " + e.Message); }
+			catch (Exception e)
+			{
+				Services.Log.Warning("stamp: " + e.Message);
+				await Services.Framework.RunOnFrameworkThread(() => { l.StampDone.Remove(hash); x.stampFirst.Remove(hash); });
+			}
+		});
+	}
+
+	private void Pair()
+	{
+		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
+		string ch = me?.Name.TextValue ?? "", world = me?.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
+		string code = _code;
+		Run(async () =>
+		{
+			JsonElement r = await _api.Call("plugStaffPair", code, ch, world);
+			var link = new Link { Key = Str(r, "key"), Slug = Str(r, "slug"), Venue = Str(r, "venue"), Me = Str(r, "me") };
+			await Services.Framework.RunOnFrameworkThread(() =>
+			{
+				var old = _cfg.Links.FirstOrDefault(x => x.Slug == link.Slug);
+				if (old != null) { old.Key = link.Key; old.Venue = link.Venue; old.Me = link.Me; }   // connected again (e.g. after "log out everywhere")
+				else _cfg.Links.Add(link);
+				_view = link.Slug; _adding = false; _code = ""; _status = ""; _nextInfo = DateTime.MinValue;
+				Save();
+			});
+			Services.Chat.Print($"[Venuekit] Connected to {link.Venue} as {link.Me}.");
+		});
+	}
+
+	private void SetPlace(Link l, bool remove)
+	{
+		string place = _place, label = _placeLabel;
+		Run(async () =>
+		{
+			await _api.Call("plugStaffPlace", l.Slug, l.Key, place, label, remove);
+			await RefreshOne(l, place);
+		});
+	}
+
+	private void Unlink(Link l)
+	{
+		_cfg.Links.Remove(l); _live.Remove(l.Slug);
+		_view = _cfg.Links.FirstOrDefault()?.Slug ?? "";
+		Save();
+		_ = Task.Run(async () => { try { await _api.Call("plugStaffUnlink", l.Slug, l.Key); } catch { } });
+	}
+
+	private static string Str(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+	private static bool Bool(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+
+	// ====================== WINDOWS ======================
+	private static readonly Vector4 Ice = new(0.55f, 0.85f, 1f, 1f), Fire = new(1f, 0.6f, 0.25f, 1f), Muted = new(0.65f, 0.65f, 0.7f, 1f), Good = new(0.45f, 0.9f, 0.55f, 1f);
+	private int _tab = -1;
+	private const float WrapW = 380;
+
+	private void Draw()
+	{
+		DrawShoutPopup();
+		if (!_open) return;
+		ImGui.SetNextWindowSizeConstraints(new Vector2(400, 0), new Vector2(620, 900));
+		if (!ImGui.Begin("Venuekit###venuekit-staff", ref _open, ImGuiWindowFlags.AlwaysAutoResize))
+		{
+			ImGui.End();
+			return;
+		}
+		if (_cfg.Links.Count == 0 || _adding) DrawConnect();
+		else
+		{
+			DrawVenuePicker();
+			if (ImGui.BeginTabBar("vktabs"))
+			{
+				if (Tab("Venue", 0)) { DrawVenue(); ImGui.EndTabItem(); }
+				if (Tab("Shouts", 1)) { DrawShouts(); ImGui.EndTabItem(); }
+				if (Tab("Door", 2)) { DrawDoor(); ImGui.EndTabItem(); }
+				if (Tab("Raffle", 3)) { DrawRaffle(); ImGui.EndTabItem(); }
+				ImGui.EndTabBar();
+			}
+			_tab = -1;
+			DrawFooter();
+		}
+		string st = _status;
+		if (st != "") { ImGui.Spacing(); Wrapped(Fire, st); }
+		ImGui.End();
+	}
+
+	private Link? Viewed => _cfg.Links.FirstOrDefault(l => l.Slug == _view) ?? _cfg.Links.FirstOrDefault();
+
+	private void DrawVenuePicker()
+	{
+		Link? v = Viewed, act = Active;
+		if (v == null) return;
+		string Label(Link l) => (l.Venue != "" ? l.Venue : l.Slug) + (act == l ? "  (you are here)" : "");
+		if (_cfg.Links.Count == 1) { ImGui.TextColored(Ice, Label(v)); }
+		else
+		{
+			ImGui.SetNextItemWidth(260);
+			if (ImGui.BeginCombo("##venue", Label(v)))
+			{
+				foreach (var l in _cfg.Links)
+					if (ImGui.Selectable(Label(l), l == v)) _view = l.Slug;
+				ImGui.EndCombo();
+			}
+		}
+		ImGui.SameLine();
+		ImGui.TextColored(Muted, "· " + v.Me);
+	}
+
+	private bool Tab(string label, int i)
+	{
+		if (_tab == i) { bool open = true; return ImGui.BeginTabItem(label, ref open, ImGuiTabItemFlags.SetSelected); }
+		return ImGui.BeginTabItem(label);
+	}
+
+	private static void Wrapped(Vector4 col, string text)
+	{
+		ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + WrapW);
+		ImGui.TextColored(col, text);
+		ImGui.PopTextWrapPos();
+	}
+
+	private static void Copy(string text, string what)
+	{
+		ImGui.SetClipboardText(text);
+		Services.Chat.Print($"[Venuekit] {what} copied – open the chat, press Ctrl+V and Enter.");
+	}
+
+	private void DrawConnect()
+	{
+		ImGui.TextColored(Ice, _cfg.Links.Count == 0 ? "Connect to your Venuekit account" : "Connect another venue");
+		Wrapped(Muted, "1. On venuekit.club log in to the venue > My profile > 'Make a connect code'.");
+		Wrapped(Muted, "2. Enter the code here:");
+		ImGui.SetNextItemWidth(160);
+		ImGui.InputText("##code", ref _code, 12);
+		ImGui.SameLine();
+		bool can = !_busy && _code.Replace("-", "").Trim().Length == 8 && Services.ObjectTable.LocalPlayer != null;
+		if (!can) ImGui.BeginDisabled();
+		if (ImGui.Button(_busy ? "Connecting..." : "Connect")) Pair();
+		if (!can) ImGui.EndDisabled();
+		if (_cfg.Links.Count > 0) { ImGui.SameLine(); if (ImGui.Button("Cancel")) { _adding = false; _code = ""; } }
+		Wrapped(Muted, "Working at several venues? Connect each of them – the plugin knows which venue you are in by its saved location.");
+		ImGui.Spacing();
+		if (ImGui.SmallButton("Open venuekit.club")) OpenUrl(_cfg.BaseUrl);
+		ImGui.SameLine();
+		ImGui.TextColored(Muted, "v" + _version);
+	}
+
+	private void DrawVenue()
+	{
+		Link? l = Viewed;
+		if (l == null) return;
+		var x = L(l);
+		Info? i = x.info;
+		if (i == null) { ImGui.TextColored(Muted, _busy ? "Loading..." : "Waiting for the game..."); return; }
+
+		bool here = i.here && x.infoPlace == _place && _place != "";
+		Link? act = Active;
+		if (here) ImGui.TextColored(Good, "You are at this venue.");
+		else if (act != null) Wrapped(Muted, "You are at " + act.Venue + " right now – this venue does not count there.");
+		else if (_place != "") Wrapped(Muted, _placeLabel + " – not saved for this venue.");
+		else ImGui.TextColored(Muted, "Not at the venue.");
+		if (i.places.Count == 0)
+			Wrapped(Fire, i.canPlace ? "No venue location saved yet – stand inside the venue and press the button below." : "The owner has not saved the venue location yet.");
+		if (i.canPlace && _place != "" && (act == null || act == l))
+		{
+			bool saved = i.places.Any(p => p.key == _place);
+			if (_busy) ImGui.BeginDisabled();
+			if (!saved && ImGui.Button("Set this place as " + l.Venue)) SetPlace(l, false);
+			if (saved && ImGui.Button("Remove this place")) SetPlace(l, true);
+			if (_busy) ImGui.EndDisabled();
+		}
+
+		ImGui.Spacing();
+		ImGui.Separator();
+		ImGui.TextColored(Ice, "Guest counter");
+		if (i.night == null) ImGui.TextColored(Muted, "The venue is not open right now.");
+		else
+		{
+			ImGui.Text($"Tonight: {i.night.open}–{i.night.close}");
+			int mine = l.CountNight == i.night.night ? x.seen.Count : 0;
+			ImGui.Text($"Guests you have seen: {mine}");
+			if (i.count != null) { ImGui.SameLine(); ImGui.TextColored(Muted, $"· on Venuekit: {i.count}" + (i.countByPlugin ? "" : " (typed in)")); }
+			bool counting = _cfg.CountGuests && here;
+			ImGui.TextColored(counting ? Good : Muted, counting ? "Counting..." : _cfg.CountGuests ? "Counts while you are at the venue." : "Paused.");
+		}
+		bool cg = _cfg.CountGuests;
+		if (ImGui.Checkbox("Count guests automatically", ref cg)) { _cfg.CountGuests = cg; Save(); }
+		Wrapped(Muted, "Only the number is sent – never names. Only the saved location of a venue counts, members of the venue are not counted.");
+
+		if (i.stampsOn)
+		{
+			ImGui.Spacing();
+			ImGui.Separator();
+			ImGui.TextColored(Ice, "Stamp card");
+			Wrapped(Muted, $"Guests who linked their character on venuekit.club get tonight's stamp after {i.stampMin / 60} minutes at the venue – automatically.");
+			string[] st; lock (x.stamped) st = x.stamped.ToArray();
+			if (st.Length > 0) Wrapped(Good, $"Stamped tonight ({st.Length}): " + string.Join(", ", st.Take(15)) + (st.Length > 15 ? " ..." : ""));
+		}
+	}
+
+	private void DrawShouts()
+	{
+		bool multi = _cfg.Links.Count > 1;
+		var all = _cfg.Links.Select(l => (l, i: L(l).info)).Where(t => t.i != null).ToList();
+		var shifts = all.SelectMany(t => t.i!.shifts.Select(s => (t.l, s))).ToList();
+		if (shifts.Count == 0) Wrapped(Muted, "You have no shift tonight – shout reminders come when you are on duty.");
+		foreach (var (l, s) in shifts) ImGui.Text((multi ? l.Venue + ": " : "") + $"{s.area} · {s.pos}  {s.from}–{s.to}");
+		ImGui.Spacing();
+		var next = all.SelectMany(t => t.i!.shouts.SelectMany(s => s.due.Select(d => (t.l, s, d)))).Where(x => x.d > Now - 600).OrderBy(x => x.d).Take(12).ToList();
+		if (shifts.Count > 0 && next.Count == 0) ImGui.TextColored(Muted, "No more shouts planned for you tonight.");
+		int n = 0;
+		foreach (var (l, s, d) in next)
+		{
+			ImGui.TextColored(d <= Now ? Fire : Muted, Clock(d) + (multi ? " " + l.Venue : ""));
+			ImGui.SameLine();
+			ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + WrapW - 110);
+			ImGui.TextUnformatted(s.text);
+			ImGui.PopTextWrapPos();
+			ImGui.SameLine();
+			if (ImGui.SmallButton("Copy##sh" + n++)) Copy(s.text, "Shout");
+		}
+		ImGui.Spacing();
+		bool snd = _cfg.ShoutSound;
+		if (ImGui.Checkbox("Sound with the reminder", ref snd)) { _cfg.ShoutSound = snd; Save(); }
+		Wrapped(Muted, "Owners and heads plan the shouts on venuekit.club (Staff > Shouts). The plugin never sends them for you.");
+	}
+
+	private void DrawShoutPopup()
+	{
+		if (_pending.Count == 0 || Now < _snoozeUntil) return;
+		Pending p = _pending[0];
+		ImGui.SetNextWindowSizeConstraints(new Vector2(360, 0), new Vector2(560, 400));
+		bool keep = true;
+		if (ImGui.Begin("Venuekit – time to shout!###venuekit-shout", ref keep, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse))
+		{
+			ImGui.TextColored(Fire, (_cfg.Links.Count > 1 ? p.venue + " · " : "") + "Shout (" + Clock(p.due) + ")" + (_pending.Count > 1 ? $"  +{_pending.Count - 1} more" : ""));
+			ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 400);
+			ImGui.TextUnformatted(p.text);
+			ImGui.PopTextWrapPos();
+			ImGui.Spacing();
+			if (ImGui.Button("Copy text")) { Copy(p.text, "Shout"); ShoutDone(p); }
+			ImGui.SameLine();
+			if (ImGui.Button("Done")) ShoutDone(p);
+			ImGui.SameLine();
+			if (ImGui.Button("Remind me in 5 min")) _snoozeUntil = Now + 300;
+			ImGui.TextColored(Muted, "Copy, then Ctrl+V in the chat and Enter.");
+		}
+		ImGui.End();
+		if (!keep) ShoutDone(p);
+	}
+
+	// click a guest → they become your target (for your own welcome macros with <t>)
+	private void TargetGuest(Arrival a)
+	{
+		foreach (var o in Services.ObjectTable)
+		{
+			if (o is not IPlayerCharacter pc || pc.Name.TextValue != a.name) continue;
+			if (a.world != "" && (pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "") != a.world) continue;
+			Services.TargetManager.Target = pc;
+			a.done = true;
+			return;
+		}
+		_status = a.name + " is not nearby anymore.";
+	}
+
+	private static bool Nearby(Arrival a)
+	{
+		foreach (var o in Services.ObjectTable)
+			if (o is IPlayerCharacter pc && pc.Name.TextValue == a.name && (a.world == "" || (pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "") == a.world)) return true;
+		return false;
+	}
+
+	private void DrawDoor()
+	{
+		bool on = _cfg.DoorHelper;
+		if (ImGui.Checkbox("Show new guests", ref on)) { _cfg.DoorHelper = on; Save(); }
+		ImGui.SameLine();
+		bool chat = _cfg.DoorChat;
+		if (ImGui.Checkbox("Also in my chat log", ref chat)) { _cfg.DoorChat = chat; Save(); }
+		Wrapped(Muted, "Players who come into the venue while you are there. Click a name to target them – then use your welcome macros. Only on your PC, nothing is sent.");
+		ImGui.Spacing();
+		Link? act = Active;
+		if (act == null) ImGui.TextColored(Muted, "You are not at one of your venues.");
+		if (_arrivals.Count == 0) ImGui.TextColored(Muted, "No new guests yet.");
+		int n = 0;
+		var next = _arrivals.LastOrDefault(x => !x.done && Nearby(x));
+		if (next != null && ImGui.Button("Target next guest: " + next.name)) TargetGuest(next);
+		foreach (var a in _arrivals.Take(25).ToList())
+		{
+			bool near = Nearby(a);
+			ImGui.TextColored(Muted, Clock(a.at));
+			ImGui.SameLine();
+			if (!near) ImGui.BeginDisabled();
+			if (ImGui.Button((a.done ? "(done) " : "") + a.name + "##g" + n++)) TargetGuest(a);
+			if (!near) ImGui.EndDisabled();
+			ImGui.SameLine();
+			ImGui.TextColored(Muted, a.world + (near ? "" : " · left"));
+		}
+		if (_arrivals.Count > 0 && ImGui.SmallButton("Clear list")) _arrivals.Clear();
+	}
+
+	private void DrawRaffle()
+	{
+		ImGui.SetNextItemWidth(120);
+		int max = _cfg.RaffleMax;
+		if (ImGui.InputInt("/random max (0 = any)", ref max)) { _cfg.RaffleMax = Math.Clamp(max, 0, 999); Save(); }
+		if (!_raffleOn) { if (ImGui.Button(_rolls.Count > 0 ? "Start again" : "Start raffle")) { lock (_rolls) _rolls.Clear(); _raffleOn = true; } }
+		else if (ImGui.Button("Stop")) _raffleOn = false;
+		ImGui.SameLine();
+		if (ImGui.Button("Copy announcement")) Copy(_cfg.RaffleAnnounce.Replace("{max}", _cfg.RaffleMax > 0 ? _cfg.RaffleMax.ToString() : ""), "Announcement");
+		if (!_raffleOn && _rolls.Count > 0) { ImGui.SameLine(); if (ImGui.Button("Reset")) lock (_rolls) _rolls.Clear(); }
+		ImGui.TextColored(_raffleOn ? Good : Muted, _raffleOn ? "Collecting rolls from the chat – only the first roll of each player counts." : "Not running.");
+
+		Roll[] list; lock (_rolls) list = _rolls.OrderByDescending(r => r.roll).ThenBy(r => r.at).ToArray();
+		if (list.Length > 0)
+		{
+			int top = list[0].roll;
+			var winners = list.Where(r => r.roll == top).ToList();
+			ImGui.Spacing();
+			if (winners.Count > 1) ImGui.TextColored(Fire, $"Tie at {top}: " + string.Join(", ", winners.Select(x => x.name)) + " – roll again!");
+			else
+			{
+				ImGui.TextColored(Good, $"Winner: {list[0].name} ({top})");
+				ImGui.SameLine();
+				if (ImGui.SmallButton("Copy winner text")) Copy(_cfg.RaffleWinner.Replace("{name}", list[0].name).Replace("{roll}", top.ToString()), "Winner text");
+			}
+			ImGui.Text($"{list.Length} rolls:");
+			foreach (var r in list.Take(25)) { ImGui.Text($"{r.roll,4}"); ImGui.SameLine(); ImGui.TextColored(r.roll == top ? Good : Muted, r.name); }
+		}
+		ImGui.Spacing();
+		ImGui.SetNextItemWidth(WrapW);
+		string an = _cfg.RaffleAnnounce;
+		if (ImGui.InputText("##ann", ref an, 200)) { _cfg.RaffleAnnounce = an; Save(); }
+		ImGui.SetNextItemWidth(WrapW);
+		string wi = _cfg.RaffleWinner;
+		if (ImGui.InputText("##win", ref wi, 200)) { _cfg.RaffleWinner = wi; Save(); }
+		ImGui.TextColored(Muted, "Texts: {max}, {name}, {roll}. Tip: /vk raffle opens this tab.");
+	}
+
+	private void DrawFooter()
+	{
+		ImGui.Spacing();
+		ImGui.Separator();
+		Link? v = Viewed;
+		if (_cfg.Links.Count < MaxVenues && ImGui.SmallButton("+ Add venue")) { _adding = true; _code = ""; }
+		ImGui.SameLine();
+		if (v != null && ImGui.SmallButton("Open venuekit.club")) OpenUrl(_cfg.BaseUrl + "/" + v.Slug);
+		ImGui.SameLine();
+		if (v != null && ImGui.SmallButton("Disconnect " + v.Venue)) Unlink(v);
+		ImGui.SameLine();
+		ImGui.TextColored(Muted, "v" + _version);
+	}
+
+	private static void OpenUrl(string url)
+	{
+		try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+	}
+}

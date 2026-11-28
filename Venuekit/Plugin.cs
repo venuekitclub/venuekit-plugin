@@ -286,7 +286,7 @@ public sealed class Plugin : IDalamudPlugin
 	private void DrawConnect()
 	{
 		ImGui.TextColored(Ice, "Connect to your Venuekit account");
-		Wrapped(Muted, "1. On venuekit.club log in to your venue > My profile > "Make a connect code".");
+		Wrapped(Muted, "1. On venuekit.club log in to your venue > My profile > 'Make a connect code'.");
 		Wrapped(Muted, "2. Enter the code here:");
 		ImGui.SetNextItemWidth(160);
 		ImGui.InputText("##code", ref _code, 12);

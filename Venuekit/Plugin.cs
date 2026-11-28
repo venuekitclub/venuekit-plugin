@@ -78,6 +78,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (_cfg.Version < 2) { _cfg.Version = 2; _cfg.Key = ""; }   // settings of the old browser plugin
 		if (string.IsNullOrEmpty(_cfg.Salt)) _cfg.Salt = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 		if (_cfg.Welcome.StartsWith("/s ")) _cfg.Welcome = _cfg.Welcome[3..];   // 1.1.0 default had /s in the text – now "Send as"
+		_cfg.WelcomeMore ??= new();
 		_cfg.Seen ??= new(); _cfg.ShoutsDone ??= new(); _cfg.StampDone ??= new();
 		_seen = new HashSet<string>(_cfg.Seen);
 		Save();
@@ -186,7 +187,7 @@ public sealed class Plugin : IDalamudPlugin
 	private static string Sha(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
 
 	// ====================== PLAYERS AROUND (count · door · stamps) ======================
-	private sealed class Arrival { public string name = "", world = "", first = ""; public long at; }
+	private sealed class Arrival { public string name = "", world = "", first = ""; public long at; public int next; }
 	private readonly List<Arrival> _arrivals = new();
 	private readonly HashSet<string> _doorSeen = new();       // names – memory only, never saved or sent
 	private string _doorNight = "";
@@ -522,7 +523,7 @@ public sealed class Plugin : IDalamudPlugin
 		else if (_place != "") Wrapped(Muted, _placeLabel + " – not saved as your venue.");
 		else ImGui.TextColored(Muted, "Not at the venue.");
 		if (i.places.Count == 0)
-			Wrapped(Fire, i.canPlace ? "No venue location saved yet – stand inside your venue and press the button below." : "Your owner or a manager has not saved the venue location yet.");
+			Wrapped(Fire, i.canPlace ? "No venue location saved yet – stand inside your venue and press the button below." : "Your owner has not saved the venue location yet.");
 		if (i.canPlace && _place != "")
 		{
 			bool saved = i.places.Any(p => p.key == _place);
@@ -611,9 +612,10 @@ public sealed class Plugin : IDalamudPlugin
 	}
 
 	private static readonly string[] WelcomeModes = { "Whisper (/tell)", "Say (/s)", "Text as it is" };
-	private string WelcomeLine(Arrival a)
+	private List<string> WelcomeTexts() => new[] { _cfg.Welcome }.Concat(_cfg.WelcomeMore).Where(x => x.Trim() != "").ToList();
+	private string WelcomeLine(Arrival a, string text)
 	{
-		string t = _cfg.Welcome.Replace("{first}", a.first).Replace("{name}", a.name).Replace("{venue}", _cfg.Venue).Trim();
+		string t = text.Replace("{first}", a.first).Replace("{name}", a.name).Replace("{venue}", _cfg.Venue).Trim();
 		return _cfg.WelcomeMode switch
 		{
 			0 => "/tell " + a.name + (a.world != "" ? "@" + a.world : "") + " " + t,
@@ -637,7 +639,16 @@ public sealed class Plugin : IDalamudPlugin
 		ImGui.SetNextItemWidth(WrapW);
 		string w = _cfg.Welcome;
 		if (ImGui.InputText("##welcome", ref w, 200)) { _cfg.Welcome = w; Save(); }
-		ImGui.TextColored(Muted, "Welcome text: {first} = first name, {name} = full name, {venue}");
+		if (_cfg.WelcomeMore.Count < 4) { ImGui.SameLine(); if (ImGui.SmallButton(" + ##wadd")) { _cfg.WelcomeMore.Add(""); Save(); } }
+		for (int k = 0; k < _cfg.WelcomeMore.Count; k++)
+		{
+			ImGui.SetNextItemWidth(WrapW);
+			string m = _cfg.WelcomeMore[k];
+			if (ImGui.InputText("##wmore" + k, ref m, 200)) { _cfg.WelcomeMore[k] = m; Save(); }
+			ImGui.SameLine();
+			if (ImGui.SmallButton(" - ##wdel" + k)) { _cfg.WelcomeMore.RemoveAt(k); Save(); break; }
+		}
+		ImGui.TextColored(Muted, "{first} = first name, {name} = full name, {venue}. + adds another message.");
 		ImGui.Spacing();
 		if (i == null || !(i.here && _infoPlace == _place)) { ImGui.TextColored(Muted, "You are not at the venue."); }
 		if (_arrivals.Count == 0) ImGui.TextColored(Muted, "No new guests yet.");
@@ -650,8 +661,17 @@ public sealed class Plugin : IDalamudPlugin
 			ImGui.SameLine();
 			ImGui.TextColored(Muted, a.world);
 			ImGui.SameLine();
-			if (ImGui.SmallButton("Copy welcome##d" + n++))
-				Copy(WelcomeLine(a), "Welcome text");
+			var texts = WelcomeTexts();
+			if (texts.Count == 0) continue;
+			int idx = a.next % texts.Count;
+			string label = texts.Count > 1 ? $"Copy {idx + 1}/{texts.Count}" : "Copy welcome";
+			if (a.next >= texts.Count) label = "Copy again 1/" + texts.Count;
+			if (ImGui.SmallButton(label + "##d" + n++))
+			{
+				Copy(WelcomeLine(a, texts[idx]), texts.Count > 1 ? $"Message {idx + 1} of {texts.Count}" : "Welcome text");
+				a.next++;
+			}
+			if (texts.Count > 1 && a.next > 0 && a.next < texts.Count) { ImGui.SameLine(); ImGui.TextColored(Good, "✓" + a.next); }
 		}
 		if (_arrivals.Count > 0 && ImGui.SmallButton("Clear list")) _arrivals.Clear();
 	}

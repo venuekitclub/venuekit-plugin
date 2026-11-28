@@ -28,7 +28,8 @@ internal sealed class Configuration : IPluginConfiguration
 	// door helper (names stay on this PC, in memory only)
 	public bool DoorHelper = true;
 	public bool DoorChat = false;              // also print "New guest: …" in your own chat log (only you see it)
-	public string Welcome = "/s Welcome to {venue}, {first}! Enjoy your night!";
+	public string Welcome = "Welcome to {venue}, {first}! Enjoy your night!";
+	public int WelcomeMode = 0;                // 0 = whisper (/tell Name@World), 1 = /say, 2 = text as it is
 
 	// raffle
 	public int RaffleMax = 999;

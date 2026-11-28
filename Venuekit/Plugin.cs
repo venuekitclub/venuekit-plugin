@@ -77,6 +77,7 @@ public sealed class Plugin : IDalamudPlugin
 		_cfg = c ?? new Configuration();
 		if (_cfg.Version < 2) { _cfg.Version = 2; _cfg.Key = ""; }   // settings of the old browser plugin
 		if (string.IsNullOrEmpty(_cfg.Salt)) _cfg.Salt = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+		if (_cfg.Welcome.StartsWith("/s ")) _cfg.Welcome = _cfg.Welcome[3..];   // 1.1.0 default had /s in the text – now "Send as"
 		_cfg.Seen ??= new(); _cfg.ShoutsDone ??= new(); _cfg.StampDone ??= new();
 		_seen = new HashSet<string>(_cfg.Seen);
 		Save();
@@ -609,6 +610,18 @@ public sealed class Plugin : IDalamudPlugin
 		if (!keep) ShoutDone(p);
 	}
 
+	private static readonly string[] WelcomeModes = { "Whisper (/tell)", "Say (/s)", "Text as it is" };
+	private string WelcomeLine(Arrival a)
+	{
+		string t = _cfg.Welcome.Replace("{first}", a.first).Replace("{name}", a.name).Replace("{venue}", _cfg.Venue).Trim();
+		return _cfg.WelcomeMode switch
+		{
+			0 => "/tell " + a.name + (a.world != "" ? "@" + a.world : "") + " " + t,
+			1 => "/s " + t,
+			_ => t
+		};
+	}
+
 	private void DrawDoor()
 	{
 		Info? i = _info;
@@ -618,6 +631,9 @@ public sealed class Plugin : IDalamudPlugin
 		bool chat = _cfg.DoorChat;
 		if (ImGui.Checkbox("Also in my chat log", ref chat)) { _cfg.DoorChat = chat; Save(); }
 		Wrapped(Muted, "Players who come into the venue while you are there. Only on your PC – nothing is sent.");
+		ImGui.SetNextItemWidth(170);
+		int wm = _cfg.WelcomeMode;
+		if (ImGui.Combo("Send as##wm", ref wm, WelcomeModes, WelcomeModes.Length)) { _cfg.WelcomeMode = wm; Save(); }
 		ImGui.SetNextItemWidth(WrapW);
 		string w = _cfg.Welcome;
 		if (ImGui.InputText("##welcome", ref w, 200)) { _cfg.Welcome = w; Save(); }
@@ -635,7 +651,7 @@ public sealed class Plugin : IDalamudPlugin
 			ImGui.TextColored(Muted, a.world);
 			ImGui.SameLine();
 			if (ImGui.SmallButton("Copy welcome##d" + n++))
-				Copy(_cfg.Welcome.Replace("{first}", a.first).Replace("{name}", a.name).Replace("{venue}", _cfg.Venue), "Welcome text");
+				Copy(WelcomeLine(a), "Welcome text");
 		}
 		if (_arrivals.Count > 0 && ImGui.SmallButton("Clear list")) _arrivals.Clear();
 	}

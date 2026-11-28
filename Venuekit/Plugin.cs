@@ -671,7 +671,7 @@ public sealed class Plugin : IDalamudPlugin
 				Copy(WelcomeLine(a, texts[idx]), texts.Count > 1 ? $"Message {idx + 1} of {texts.Count}" : "Welcome text");
 				a.next++;
 			}
-			if (texts.Count > 1 && a.next > 0 && a.next < texts.Count) { ImGui.SameLine(); ImGui.TextColored(Good, "✓" + a.next); }
+			if (texts.Count > 1 && a.next > 0 && a.next < texts.Count) { ImGui.SameLine(); ImGui.TextColored(Good, a.next + " sent"); }
 		}
 		if (_arrivals.Count > 0 && ImGui.SmallButton("Clear list")) _arrivals.Clear();
 	}

@@ -86,6 +86,7 @@ public sealed class Plugin : IDalamudPlugin
 		public List<string> income = new();
 		public List<(string name, string genre, long start, long end, string twitch)> sets = new();
 		public long lineupStart, lineupEnd;
+		public int? live;
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -211,6 +212,7 @@ public sealed class Plugin : IDalamudPlugin
 		Info info = x.info!;
 		bool open = info.night != null && Now >= info.night.start - 1800 && Now <= info.night.end + 3600;
 		ScanPlayers(act, x, info, open);
+		if (open && _cfg.CountGuests && !_busy && now >= _nextNow && _present >= 0) { _nextNow = now.AddSeconds(SendEverySec); SendNow(act, info.night!.night, _present); }
 		if (open && _cfg.CountGuests && !_busy && now >= _nextSend && x.seen.Count != act.Sent && x.seen.Count > 0)
 		{ _nextSend = now.AddSeconds(SendEverySec); SendCount(act, info.night!.night, x.seen.Count); }
 	}
@@ -233,6 +235,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (_doorKey != l.Slug + "|" + night) { _doorKey = l.Slug + "|" + night; _doorSeen.Clear(); _doorPrimed = false; _arrivals.Clear(); }
 		if (l.StampNight != night) { l.StampNight = night; l.StampDone.Clear(); x.stampFirst.Clear(); lock (x.stamped) x.stamped.Clear(); }
 		int before = x.seen.Count;
+		int present = 0;
 		long now = Now;
 		bool first = !_doorPrimed;
 		_doorPrimed = true;
@@ -242,6 +245,7 @@ public sealed class Plugin : IDalamudPlugin
 			string name = pc.Name.TextValue;
 			if (name == "" || x.staff.Contains(Sha("vkig|" + name.Trim().ToLowerInvariant()))) continue;
 			string world = pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
+			present++;
 			if (open && _cfg.CountGuests) lock (x.seen) x.seen.Add(Sha(_cfg.Salt + "|" + l.Slug + "|" + night + "|" + name + "@" + pc.HomeWorld.RowId));
 
 			string dk = name + "@" + world;
@@ -265,7 +269,10 @@ public sealed class Plugin : IDalamudPlugin
 			}
 		}
 		if (x.seen.Count != before) Save();
+		_present = present;
 	}
+	private int _present = -1;              // guests around you right now (number only)
+	private DateTime _nextNow = DateTime.MinValue;
 
 	// ====================== SHOUT REMINDERS ======================
 	private sealed class Pending { public string key = "", text = "", venue = ""; public long due; }
@@ -420,6 +427,7 @@ public sealed class Plugin : IDalamudPlugin
 			if (st.TryGetProperty("chars", out var ch) && ch.ValueKind == JsonValueKind.Array) foreach (var h in ch.EnumerateArray()) i.chars.Add(h.GetString() ?? "");
 			if (st.TryGetProperty("visits", out var vi) && vi.ValueKind == JsonValueKind.Object) foreach (var p in vi.EnumerateObject()) if (p.Value.ValueKind == JsonValueKind.Number) i.visits[p.Name] = p.Value.GetInt32();
 		}
+		if (r.TryGetProperty("live", out var lv) && lv.ValueKind == JsonValueKind.Number) i.live = lv.GetInt32();
 		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
 		if (r.TryGetProperty("lineup", out var lu) && lu.ValueKind == JsonValueKind.Object && lu.TryGetProperty("sets", out var sets) && sets.ValueKind == JsonValueKind.Array)
 		{
@@ -435,6 +443,17 @@ public sealed class Plugin : IDalamudPlugin
 			var x = L(l);
 			x.staff = staff; x.infoPlace = place; x.info = i;
 			l.Venue = i.venue; l.Me = i.me;
+		});
+	}
+
+	// how many guests are here right now → guest curve + live number (Tonight, Discord live board)
+	private void SendNow(Link l, string night, int n)
+	{
+		string place = _place;
+		Run(async () =>
+		{
+			try { JsonElement r = await _api.Call("plugStaffNow", l.Slug, l.Key, night, n, place); Info? i = L(l).info; if (i != null && r.TryGetProperty("live", out var lv)) i.live = lv.GetInt32(); }
+			catch (VenuekitApi.ApiException e) when (e.Auth) { Dropped(l, e.Message); }
 		});
 	}
 
@@ -650,7 +669,9 @@ public sealed class Plugin : IDalamudPlugin
 		{
 			ImGui.Text($"Tonight: {i.night.open}–{i.night.close}");
 			int mine = l.CountNight == i.night.night ? x.seen.Count : 0;
-			ImGui.Text($"Guests you have seen: {mine}");
+			if (here && _present >= 0) ImGui.TextColored(Good, $"Right now: {_present} guests around you" + (i.live != null && i.live != _present ? $" (venue: {i.live})" : ""));
+			else if (i.live != null) ImGui.TextColored(Good, $"Right now at the venue: {i.live} guests");
+			ImGui.Text($"Guests you have seen tonight: {mine}");
 			if (i.count != null) { ImGui.SameLine(); ImGui.TextColored(Muted, $"· on Venuekit: {i.count}" + (i.countByPlugin ? "" : " (typed in)")); }
 			bool counting = _cfg.CountGuests && here;
 			ImGui.TextColored(counting ? Good : Muted, counting ? "Counting..." : _cfg.CountGuests ? "Counts while you are at the venue." : "Paused.");

@@ -711,6 +711,7 @@ public sealed class Plugin : IDalamudPlugin
 	private sealed class PayWeek { public string week = "", label = "", prev = "", next = "", currency = ""; public List<PayLine> lines = new(); }
 	private PayWeek? _pay;
 	private string _paySlug = "", _payWeek = "";
+	private DateTime _payAt = DateTime.MinValue;
 	private static PayWeek ParsePay(JsonElement r)
 	{
 		var w = new PayWeek { week = Str(r, "week"), label = Str(r, "label"), prev = Str(r, "prev"), next = Str(r, "next"), currency = Str(r, "currency") };
@@ -748,7 +749,8 @@ public sealed class Plugin : IDalamudPlugin
 	{
 		Link? l = Viewed;
 		if (l == null) return;
-		if (_paySlug != l.Slug) { _pay = null; LoadPay(l, ""); }   // once per venue – then only the buttons load again
+		if (_paySlug != l.Slug) { _pay = null; LoadPay(l, ""); _payAt = DateTime.UtcNow; }   // once per venue
+		else if (_pay != null && !_busy && DateTime.UtcNow - _payAt > TimeSpan.FromSeconds(60)) { _payAt = DateTime.UtcNow; LoadPay(l, _pay.week); }   // stay in sync with the website and other managers
 		var p = _pay;
 		if (p == null) { ImGui.TextColored(Muted, _busy ? "Loading..." : "Could not load the payouts."); if (!_busy && ImGui.SmallButton("Try again##pt0")) LoadPay(l, ""); return; }
 		if (_busy) ImGui.BeginDisabled();
@@ -784,6 +786,7 @@ public sealed class Plugin : IDalamudPlugin
 				var pc = Services.ObjectTable.FirstOrDefault(o => o is IPlayerCharacter c && c.Name.TextValue.Equals(x.ign, StringComparison.OrdinalIgnoreCase));
 				if (pc != null) { ImGui.SameLine(); if (ImGui.SmallButton("Target##pt" + n)) Services.TargetManager.Target = pc; }
 			}
+			ImGui.Dummy(Vector2.Zero);   // ends the row – one line per person, even when there is no button
 			n++;
 		}
 		ImGui.Spacing();

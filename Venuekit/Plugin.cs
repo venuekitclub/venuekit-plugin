@@ -87,6 +87,7 @@ public sealed class Plugin : IDalamudPlugin
 		public List<(string name, string genre, long start, long end, string twitch)> sets = new();
 		public long lineupStart, lineupEnd;
 		public int? live;
+		public Buyout? buyout;
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -216,6 +217,8 @@ public sealed class Plugin : IDalamudPlugin
 		_nextTick = now.AddSeconds(TickSec);
 		foreach (var l in _cfg.Links.ToList()) CheckShouts(l);
 		SyncIncome();
+		Pulse();
+		CheckBuyout();
 		Link? act = Active;
 		if (act != null && act.Slug != _lastActive) _view = act.Slug;   // walked into one of your venues → show it
 		_lastActive = act?.Slug ?? "";
@@ -440,6 +443,7 @@ public sealed class Plugin : IDalamudPlugin
 			if (st.TryGetProperty("visits", out var vi) && vi.ValueKind == JsonValueKind.Object) foreach (var p in vi.EnumerateObject()) if (p.Value.ValueKind == JsonValueKind.Number) i.visits[p.Name] = p.Value.GetInt32();
 		}
 		if (r.TryGetProperty("live", out var lv) && lv.ValueKind == JsonValueKind.Number) i.live = lv.GetInt32();
+		i.buyout = ParseBuyout(r);
 		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
 		if (r.TryGetProperty("lineup", out var lu) && lu.ValueKind == JsonValueKind.Object && lu.TryGetProperty("sets", out var sets) && sets.ValueKind == JsonValueKind.Array)
 		{
@@ -556,6 +560,7 @@ public sealed class Plugin : IDalamudPlugin
 	private void Draw()
 	{
 		DrawShoutPopup();
+		DrawBuyoutTimer();
 		DrawGlow();
 		_glow.Clear();          // the Bar tab fills it again while a drink is open
 		if (!_open) return;
@@ -765,6 +770,7 @@ public sealed class Plugin : IDalamudPlugin
 		Info? i = L(l).info;
 		if (i == null) { ImGui.TextColored(Muted, "Loading..."); return; }
 		if (_cfg.Links.Count > 1) ImGui.TextColored(Muted, "Bar of " + l.Venue);
+		if (ImGui.CollapsingHeader("Bar buyout" + (i.buyout != null ? " – FREE BAR" : ""), i.buyout != null ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None)) DrawBuyout(l, i);
 		if (ImGui.CollapsingHeader($"Orders ({_orders.Count(o => !o.done)})", ImGuiTreeNodeFlags.DefaultOpen)) DrawOrders(i);
 		if (i.income.Count > 0 && ImGui.CollapsingHeader("Gil received tonight")) DrawIncome(l, i);
 		if (!ImGui.CollapsingHeader("Menu", ImGuiTreeNodeFlags.DefaultOpen)) return;
@@ -792,6 +798,121 @@ public sealed class Plugin : IDalamudPlugin
 			ImGui.Unindent(18);
 			ImGui.Spacing();
 		}
+	}
+
+	// ---------- bar buyout: the bar is paid for x hours – every staff plugin at the venue shows the countdown ----------
+	private sealed class Buyout { public long start, end; public string by = "", note = ""; }
+	private static Buyout? ParseBuyout(JsonElement r)
+	{
+		if (!r.TryGetProperty("buyout", out var b) || b.ValueKind != JsonValueKind.Object) return null;
+		return new Buyout { start = b.GetProperty("start").GetInt64(), end = b.GetProperty("end").GetInt64(), by = Str(b, "by"), note = Str(b, "note") };
+	}
+	private static string Left(long sec) { sec = Math.Max(0, sec); return sec >= 3600 ? $"{sec / 3600}:{sec % 3600 / 60:00}:{sec % 60:00}" : $"{sec / 60}:{sec % 60:00}"; }
+
+	private float _boHours = 2f;
+	private string _boNote = "";
+	private bool _boTimer = true;
+	private void DrawBuyout(Link l, Info i)
+	{
+		var b = i.buyout;
+		long now = Now;
+		if (b != null && b.end > now)
+		{
+			ImGui.TextColored(Fire, $"FREE BAR – {Left(b.end - now)} left");
+			ImGui.SameLine();
+			ImGui.TextColored(Muted, $"(until {Clock(b.end)})");
+			if (b.note != "") ImGui.Text(b.note);
+			ImGui.TextColored(Muted, $"Started {Clock(b.start)} by {b.by}");
+			if (_busy) ImGui.BeginDisabled();
+			if (ImGui.SmallButton("+15 min")) BuyoutCall(l, 0, "", 15, false);
+			ImGui.SameLine();
+			if (ImGui.SmallButton("+30 min")) BuyoutCall(l, 0, "", 30, false);
+			ImGui.SameLine();
+			if (ImGui.SmallButton("End now")) BuyoutCall(l, 0, "", 0, true);
+			if (_busy) ImGui.EndDisabled();
+			ImGui.Checkbox("Show the timer on screen", ref _boTimer);
+		}
+		else
+		{
+			Wrapped(Muted, "Someone bought out the bar? Start the countdown – every bartender with the plugin sees it, with a sound at the start, 5 minutes before the end and at the end.");
+			ImGui.SetNextItemWidth(110);
+			ImGui.InputFloat("hours##bo", ref _boHours, 0.5f, 1f, "%.1f");
+			_boHours = Math.Clamp(_boHours, 0.25f, 12f);
+			ImGui.SetNextItemWidth(WrapW - 120);
+			ImGui.InputTextWithHint("##bonote", "Note (optional), e.g. Birthday party", ref _boNote, 60);
+			if (_busy) ImGui.BeginDisabled();
+			if (ImGui.Button($"Start buyout ({_boHours:0.#} h)")) BuyoutCall(l, (int)Math.Round(_boHours * 60), _boNote, 0, false);
+			if (_busy) ImGui.EndDisabled();
+		}
+		ImGui.Spacing();
+	}
+
+	private void BuyoutCall(Link l, int minutes, string note, int add, bool stop)
+	{
+		Run(async () =>
+		{
+			JsonElement r = await _api.Call("plugStaffBuyout", l.Slug, l.Key, minutes, note, add, stop);
+			var b = ParseBuyout(r);
+			await Services.Framework.RunOnFrameworkThread(() => { var i = L(l).info; if (i != null) i.buyout = b; if (!stop) _boNote = ""; });
+		});
+	}
+
+	// every minute at the venue: is there a buyout? (others may have started it)
+	private DateTime _nextPulse = DateTime.MinValue;
+	private void Pulse()
+	{
+		Link? l = Active;
+		if (l == null || _busy || DateTime.UtcNow < _nextPulse) return;
+		_nextPulse = DateTime.UtcNow.AddSeconds(60);
+		Run(async () =>
+		{
+			try
+			{
+				JsonElement r = await _api.Call("plugStaffPulse", l.Slug, l.Key);
+				var b = ParseBuyout(r);
+				int? live = r.TryGetProperty("live", out var lv) && lv.ValueKind == JsonValueKind.Number ? lv.GetInt32() : null;
+				await Services.Framework.RunOnFrameworkThread(() => { var i = L(l).info; if (i != null) { i.buyout = b; i.live = live; } });
+			}
+			catch (VenuekitApi.ApiException e) when (e.Auth) { Dropped(l, e.Message); }
+		});
+	}
+
+	// sounds: start · 5 minutes before the end · end (once each)
+	private long _boSeen, _boWarned, _boEnded;
+	private Buyout? _boLast;
+	private void CheckBuyout()
+	{
+		Link? l = Active;
+		var b = l != null ? L(l).info?.buyout : null;
+		long now = Now;
+		if (b != null && b.end > now)
+		{
+			if (_boSeen != b.start) { _boSeen = b.start; _boWarned = 0; PlaySound(); Services.Chat.Print($"[Venuekit] Bar buyout: FREE BAR until {Clock(b.end)}" + (b.note != "" ? $" – {b.note}" : "") + "."); }
+			if (b.end - now <= 300 && _boWarned != b.end) { _boWarned = b.end; PlaySound(); Services.Chat.Print("[Venuekit] Bar buyout ends in 5 minutes."); }
+			_boLast = b;
+		}
+		else if (_boLast != null && _boEnded != _boLast.start)
+		{
+			_boEnded = _boLast.start;
+			if (now - _boLast.end < 600 || b == null) { PlaySound(); Services.Chat.Print("[Venuekit] Bar buyout is over – drinks are paid again."); }
+			_boLast = null;
+		}
+	}
+
+	private void DrawBuyoutTimer()
+	{
+		if (!_boTimer) return;
+		Link? l = Active;
+		var b = l != null ? L(l).info?.buyout : null;
+		long now = Now;
+		if (b == null || b.end <= now) return;
+		ImGui.SetNextWindowBgAlpha(0.75f);
+		if (ImGui.Begin("Free bar###venuekit-buyout", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoFocusOnAppearing))
+		{
+			ImGui.TextColored(b.end - now <= 300 ? Fire : Good, $"FREE BAR  {Left(b.end - now)}");
+			if (b.note != "") ImGui.TextColored(Muted, b.note);
+		}
+		ImGui.End();
 	}
 
 	// ---------- order list (only on this PC) ----------

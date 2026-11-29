@@ -88,6 +88,7 @@ public sealed class Plugin : IDalamudPlugin
 		public long lineupStart, lineupEnd;
 		public int? live;
 		public Buyout? buyout;
+		public HashSet<string>? tabs;     // null = every tab (older server)
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -269,7 +270,7 @@ public sealed class Plugin : IDalamudPlugin
 				string hh = world != "" ? Sha("vkch|" + name.Trim().ToLowerInvariant() + "@" + world.ToLowerInvariant()) : "";
 				_arrivals.Insert(0, new Arrival { name = name, world = world, at = now, linked = hh != "" && info.chars.Contains(hh), visits = hh != "" && info.visits.TryGetValue(hh, out int vv) ? vv : 0 });
 				if (_arrivals.Count > 50) _arrivals.RemoveAt(_arrivals.Count - 1);
-				if (_cfg.DoorChat) Services.Chat.Print($"[Venuekit] New guest: {name} ({world})");
+				if (_cfg.DoorChat && Can("door", l)) Services.Chat.Print($"[Venuekit] New guest: {name} ({world})");
 			}
 			else if (!_cfg.DoorHelper) _doorSeen.Add(dk);
 
@@ -297,7 +298,7 @@ public sealed class Plugin : IDalamudPlugin
 	private void CheckShouts(Link l)
 	{
 		Info? info = L(l).info;
-		if (info?.night == null) return;
+		if (info?.night == null || !Can("shouts", l)) return;
 		long now = Now;
 		foreach (var s in info.shouts)
 			foreach (long d in s.due)
@@ -444,6 +445,7 @@ public sealed class Plugin : IDalamudPlugin
 		}
 		if (r.TryGetProperty("live", out var lv) && lv.ValueKind == JsonValueKind.Number) i.live = lv.GetInt32();
 		i.buyout = ParseBuyout(r);
+		if (r.TryGetProperty("tabs", out var tb) && tb.ValueKind == JsonValueKind.Array) { i.tabs = new HashSet<string>(); foreach (var t in tb.EnumerateArray()) i.tabs.Add(t.GetString() ?? ""); }
 		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
 		if (r.TryGetProperty("lineup", out var lu) && lu.ValueKind == JsonValueKind.Object && lu.TryGetProperty("sets", out var sets) && sets.ValueKind == JsonValueKind.Array)
 		{
@@ -577,11 +579,11 @@ public sealed class Plugin : IDalamudPlugin
 			if (ImGui.BeginTabBar("vktabs"))
 			{
 				if (Tab("Venue", 0)) { DrawVenue(); ImGui.EndTabItem(); }
-				if (Tab("Shouts", 1)) { DrawShouts(); ImGui.EndTabItem(); }
-				if (Tab("DJs", 5)) { DrawLineup(); ImGui.EndTabItem(); }
-				if (Tab("Bar", 4)) { DrawBar(); ImGui.EndTabItem(); }
-				if (Tab("Door", 2)) { DrawDoor(); ImGui.EndTabItem(); }
-				if (Tab("Raffle", 3)) { DrawRaffle(); ImGui.EndTabItem(); }
+				if (Can("shouts") && Tab("Shouts", 1)) { DrawShouts(); ImGui.EndTabItem(); }
+				if (Can("djs") && Tab("DJs", 5)) { DrawLineup(); ImGui.EndTabItem(); }
+				if (Can("bar") && Tab("Bar", 4)) { DrawBar(); ImGui.EndTabItem(); }
+				if (Can("door") && Tab("Door", 2)) { DrawDoor(); ImGui.EndTabItem(); }
+				if (Can("raffle") && Tab("Raffle", 3)) { DrawRaffle(); ImGui.EndTabItem(); }
 				ImGui.EndTabBar();
 			}
 			_tab = -1;
@@ -612,6 +614,14 @@ public sealed class Plugin : IDalamudPlugin
 		}
 		ImGui.SameLine();
 		ImGui.TextColored(Muted, "· " + v.Me);
+	}
+
+	// tabs the owner allows for my areas (venue you are in, otherwise the one picked above)
+	private bool Can(string tab, Link? l = null)
+	{
+		l ??= Active ?? Viewed;
+		var t = l != null ? L(l).info?.tabs : null;
+		return t == null || t.Contains(tab);
 	}
 
 	private bool Tab(string label, int i)
@@ -883,7 +893,7 @@ public sealed class Plugin : IDalamudPlugin
 	private void CheckBuyout()
 	{
 		Link? l = Active;
-		var b = l != null ? L(l).info?.buyout : null;
+		var b = l != null && Can("bar", l) ? L(l).info?.buyout : null;
 		long now = Now;
 		if (b != null && b.end > now)
 		{
@@ -903,7 +913,7 @@ public sealed class Plugin : IDalamudPlugin
 	{
 		if (!_boTimer) return;
 		Link? l = Active;
-		var b = l != null ? L(l).info?.buyout : null;
+		var b = l != null && Can("bar", l) ? L(l).info?.buyout : null;
 		long now = Now;
 		if (b == null || b.end <= now) return;
 		ImGui.SetNextWindowBgAlpha(0.75f);
@@ -1063,6 +1073,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (l == null) { why(_place == "" ? "you are not inside a house or apartment." : "this place is not saved as one of your venues (owner: /vk > Venue > 'Set this place as …')."); return; }
 		Info? i = L(l).info;
 		if (i == null) { why("Venuekit has not answered yet."); return; }
+		if (!Can("bar", l)) return;   // only staff who see the Bar tab count gil
 		if (i.income.Count == 0) { why("Payroll is not active at " + l.Venue + "."); return; }
 		if (i.night == null) { why(l.Venue + " is not open right now (opening hours on venuekit.club)."); return; }
 		if (l.IncomeNight != i.night.night) { l.IncomeNight = i.night.night; l.Income.Clear(); l.IncomeSent = ""; }

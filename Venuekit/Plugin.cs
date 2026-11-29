@@ -206,7 +206,7 @@ public sealed class Plugin : IDalamudPlugin
 	private void OnUpdate(IFramework fw)
 	{
 		DateTime now = DateTime.UtcNow;
-		if (_cfg.Links.Count > 0) WatchTrade();
+		if (_cfg.Links.Count > 0) { WatchTrade(); DoorScan(); }
 		if (now < _nextTick && !(_open && now >= _nextInfo)) return;
 		if (!Services.ClientState.IsLoggedIn || Services.ObjectTable.LocalPlayer == null) return;
 		string before = _place;
@@ -250,31 +250,18 @@ public sealed class Plugin : IDalamudPlugin
 		if (me == null) return;
 		string night = info.night?.night ?? DateTime.Now.ToString("yyyy-MM-dd");
 		if (open && l.CountNight != night) { lock (x.seen) x.seen.Clear(); l.CountNight = night; l.Sent = -1; }
-		if (_doorKey != l.Slug + "|" + night) { _doorKey = l.Slug + "|" + night; _doorSeen.Clear(); _doorPrimed = false; _arrivals.Clear(); }
 		if (l.StampNight != night) { l.StampNight = night; l.StampDone.Clear(); x.stampFirst.Clear(); lock (x.stamped) x.stamped.Clear(); }
 		int before = x.seen.Count;
 		int present = 0;
 		long now = Now;
-		bool first = !_doorPrimed;
-		_doorPrimed = true;
 		foreach (var o in Services.ObjectTable)
 		{
 			if (o is not IPlayerCharacter pc || pc.GameObjectId == me.GameObjectId) continue;
 			string name = pc.Name.TextValue;
-			if (name == "" || x.staff.Contains(Sha("vkig|" + name.Trim().ToLowerInvariant()))) continue;
+			if (name == "" || IsStaff(x, name)) continue;
 			string world = pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
 			present++;
 			if (open && _cfg.CountGuests) lock (x.seen) x.seen.Add(Sha(_cfg.Salt + "|" + l.Slug + "|" + night + "|" + name + "@" + pc.HomeWorld.RowId));
-
-			string dk = name + "@" + world;
-			if (_cfg.DoorHelper && _doorSeen.Add(dk) && !first)
-			{
-				string hh = world != "" ? Sha("vkch|" + name.Trim().ToLowerInvariant() + "@" + world.ToLowerInvariant()) : "";
-				_arrivals.Insert(0, new Arrival { name = name, world = world, at = now, linked = hh != "" && info.chars.Contains(hh), visits = hh != "" && info.visits.TryGetValue(hh, out int vv) ? vv : 0 });
-				if (_arrivals.Count > 50) _arrivals.RemoveAt(_arrivals.Count - 1);
-				if (_cfg.DoorChat && Can("door", l)) Services.Chat.Print($"[Venuekit] New guest: {name} ({world})");
-			}
-			else if (!_cfg.DoorHelper) _doorSeen.Add(dk);
 
 			if (open && world != "" && info.chars.Count > 0)
 			{
@@ -290,6 +277,47 @@ public sealed class Plugin : IDalamudPlugin
 		_present = present;
 	}
 	private int _present = -1;              // guests around you right now (number only)
+
+	// members of the venue (by IGN hash) – cached per name, so the door check can run every second
+	private readonly Dictionary<string, bool> _staffCache = new();
+	private HashSet<string>? _staffCacheOf;
+	private bool IsStaff(Live x, string name)
+	{
+		if (!ReferenceEquals(_staffCacheOf, x.staff)) { _staffCache.Clear(); _staffCacheOf = x.staff; }
+		if (!_staffCache.TryGetValue(name, out bool st)) { st = x.staff.Contains(Sha("vkig|" + name.Trim().ToLowerInvariant())); _staffCache[name] = st; }
+		return st;
+	}
+
+	// door helper: every second, so new guests show up right when they walk in (names stay on this PC)
+	private DateTime _nextDoor = DateTime.MinValue;
+	private void DoorScan()
+	{
+		if (!_cfg.DoorHelper || DateTime.UtcNow < _nextDoor) return;
+		_nextDoor = DateTime.UtcNow.AddSeconds(1);
+		Link? l = Active;
+		if (l == null) return;
+		var x = L(l);
+		Info? info = x.info;
+		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
+		if (info == null || me == null) return;
+		string key = l.Slug + "|" + (info.night?.night ?? DateTime.Now.ToString("yyyy-MM-dd"));
+		if (_doorKey != key) { _doorKey = key; _doorSeen.Clear(); _doorPrimed = false; _arrivals.Clear(); }
+		bool first = !_doorPrimed;
+		_doorPrimed = true;
+		long now = Now;
+		foreach (var o in Services.ObjectTable)
+		{
+			if (o is not IPlayerCharacter pc || pc.GameObjectId == me.GameObjectId) continue;
+			string name = pc.Name.TextValue;
+			if (name == "" || IsStaff(x, name)) continue;
+			string world = pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
+			if (!_doorSeen.Add(name + "@" + world) || first) continue;
+			string hh = world != "" ? Sha("vkch|" + name.Trim().ToLowerInvariant() + "@" + world.ToLowerInvariant()) : "";
+			_arrivals.Insert(0, new Arrival { name = name, world = world, at = now, linked = hh != "" && info.chars.Contains(hh), visits = hh != "" && info.visits.TryGetValue(hh, out int vv) ? vv : 0 });
+			if (_arrivals.Count > 50) _arrivals.RemoveAt(_arrivals.Count - 1);
+			if (_cfg.DoorChat && Can("door", l)) Services.Chat.Print($"[Venuekit] New guest: {name} ({world})");
+		}
+	}
 	private DateTime _nextNow = DateTime.MinValue;
 
 	// ====================== SHOUT REMINDERS ======================

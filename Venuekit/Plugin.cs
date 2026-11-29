@@ -152,7 +152,11 @@ public sealed class Plugin : IDalamudPlugin
 	private static string Clock(long unix) => DateTimeOffset.FromUnixTimeSeconds(unix).ToLocalTime().ToString("HH:mm");
 
 	// the connected venue whose saved location you are standing in
-	private Link? Active => _cfg.Links.FirstOrDefault(l => { var x = L(l); return x.info != null && x.info.here && x.infoPlace == _place && _place != ""; });
+	private Link? Active => _place == "" || _placeTerr != (ushort)Services.ClientState.TerritoryType ? null
+		: _cfg.Links.FirstOrDefault(l => { var x = L(l); return x.info != null && x.info.here && x.infoPlace == _place; });
+	// door helper also works outside, in the housing ward of a saved venue (only players close to you)
+	private Link? DoorLink => Active ?? (_ward == "" || _placeTerr != (ushort)Services.ClientState.TerritoryType ? null
+		: _cfg.Links.FirstOrDefault(l => L(l).info?.places.Any(p => p.key.StartsWith(_ward + "-")) == true));
 
 	// ====================== PLACE ======================
 	private static readonly Dictionary<ushort, string> District = new();
@@ -171,9 +175,12 @@ public sealed class Plugin : IDalamudPlugin
 	};
 
 	private string _placeWhy = "";   // why no place was detected (shown in the Venue tab, helps with support)
+	private string _ward = "";       // "w<world>-<district>-<ward>" – also outside in the housing ward (door staff at the entrance)
+	private ushort _placeTerr;      // territory the place belongs to (a teleport clears it at once)
 	private unsafe void UpdatePlace()
 	{
-		_place = ""; _placeLabel = "";
+		_place = ""; _placeLabel = ""; _ward = "";
+		_placeTerr = (ushort)Services.ClientState.TerritoryType;
 		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
 		if (me == null) return;
 		_myName = me.Name.TextValue;
@@ -184,7 +191,12 @@ public sealed class Plugin : IDalamudPlugin
 		bool inside = hm->IsInside();
 		int ward = hm->GetCurrentWard() + 1, plot = hm->GetCurrentPlot(), div = hm->GetCurrentDivision(), room = hm->GetCurrentRoom();
 		_placeWhy = $"t{terr} · in {(inside ? 1 : 0)} · w{ward} · p{plot} · d{div} · r{room}";
-		if (!inside || ward <= 0) return;
+		if (ward <= 0) return;
+		if (!inside)
+		{
+			if (District.TryGetValue(terr, out string? od)) _ward = $"w{me.CurrentWorld.RowId}-{od}-{ward}";   // outside in a housing ward
+			return;
+		}
 		// district: known housing areas, otherwise the zone name of the territory (new or unusual interiors)
 		if (!District.TryGetValue(terr, out string? d))
 		{
@@ -197,6 +209,7 @@ public sealed class Plugin : IDalamudPlugin
 		uint world = me.CurrentWorld.RowId;
 		string p = plot < 0 ? "m" + (-plot) : (plot + 1).ToString();
 		_place = $"w{world}-{d}-{ward}-{p}-{div}-{Math.Max(0, room)}";
+		_ward = $"w{world}-{d}-{ward}";
 		string wn = me.CurrentWorld.ValueNullable?.Name.ExtractText() ?? "";
 		string where = plot < 0 ? $"Apartment {room}" : room > 0 ? $"Plot {plot + 1}, Room {room}" : $"Plot {plot + 1}";
 		_placeLabel = $"{DistrictName[d]} · Ward {ward} · {where}" + (wn != "" ? $" ({wn})" : "");
@@ -206,6 +219,8 @@ public sealed class Plugin : IDalamudPlugin
 	private void OnUpdate(IFramework fw)
 	{
 		DateTime now = DateTime.UtcNow;
+		ushort terr = (ushort)Services.ClientState.TerritoryType;
+		if (terr != _lastTerr) { _lastTerr = terr; _doorPrimed = false; _nextTick = DateTime.MinValue; _nextDoor = now.AddSeconds(2); }   // teleported / walked in: look again soon, whoever is there already is not "new"
 		if (_cfg.Links.Count > 0) { WatchTrade(); DoorScan(); }
 		if (now < _nextTick && !(_open && now >= _nextInfo)) return;
 		if (!Services.ClientState.IsLoggedIn || Services.ObjectTable.LocalPlayer == null) return;
@@ -290,12 +305,14 @@ public sealed class Plugin : IDalamudPlugin
 
 	// door helper: every second, so new guests show up right when they walk in (names stay on this PC)
 	private DateTime _nextDoor = DateTime.MinValue;
+	private ushort _lastTerr;
 	private void DoorScan()
 	{
 		if (!_cfg.DoorHelper || DateTime.UtcNow < _nextDoor) return;
 		_nextDoor = DateTime.UtcNow.AddSeconds(1);
-		Link? l = Active;
-		if (l == null) return;
+		Link? l = DoorLink;
+		if (l == null) { _doorPrimed = false; return; }
+		bool inside = Active != null;
 		var x = L(l);
 		Info? info = x.info;
 		IPlayerCharacter? me = Services.ObjectTable.LocalPlayer;
@@ -310,6 +327,7 @@ public sealed class Plugin : IDalamudPlugin
 			if (o is not IPlayerCharacter pc || pc.GameObjectId == me.GameObjectId) continue;
 			string name = pc.Name.TextValue;
 			if (name == "" || IsStaff(x, name)) continue;
+			if (!inside && Vector3.Distance(pc.Position, me.Position) > 30f) continue;   // outside: only who comes to the entrance
 			string world = pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
 			if (!_doorSeen.Add(name + "@" + world) || first) continue;
 			string hh = world != "" ? Sha("vkch|" + name.Trim().ToLowerInvariant() + "@" + world.ToLowerInvariant()) : "";
@@ -1356,7 +1374,8 @@ public sealed class Plugin : IDalamudPlugin
 		Wrapped(Muted, "Players who come into the venue while you are there. Click a name to target them – then use your welcome macros. Guests who linked their character on venuekit.club show how often they visited. Only on your PC, nothing is sent.");
 		ImGui.Spacing();
 		Link? act = Active;
-		if (act == null) ImGui.TextColored(Muted, "You are not at one of your venues.");
+		if (DoorLink == null) ImGui.TextColored(Muted, "You are not at one of your venues.");
+		else if (act == null) ImGui.TextColored(Muted, "Outside in the ward – showing players who come within 30 yalms.");
 		if (_arrivals.Count == 0) ImGui.TextColored(Muted, "No new guests yet.");
 		int n = 0;
 		var next = _arrivals.LastOrDefault(x => !x.done && Nearby(x));

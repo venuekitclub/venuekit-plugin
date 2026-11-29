@@ -341,6 +341,8 @@ public sealed class Plugin : IDalamudPlugin
 		string rest = text;
 		if (rm.Success) { nums.Add(int.Parse(rm.Groups[1].Value)); rest = text.Remove(rm.Index, rm.Length); }
 		foreach (Match x in Nums.Matches(rest)) if (int.TryParse(x.Value, out int n)) nums.Add(n);
+		// plain "/random" (no max): only the roll is in the text – the game rolls 1–999
+		if (nums.Count == 1 && !rm.Success) { roll = nums[0]; max = 999; return roll >= 1 && roll <= 999; }
 		if (nums.Count < 2) return false;
 		if (nums.Count > 2) { if (!rm.Success) return false; nums = nums.GetRange(0, 2); }
 		roll = Math.Min(nums[0], nums[1]); max = Math.Max(nums[0], nums[1]);
@@ -1360,7 +1362,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (!_raffleOn) { if (ImGui.Button(_rolls.Count > 0 ? "Start again" : "Start raffle")) { lock (_rolls) _rolls.Clear(); _raffleOn = true; } }
 		else if (ImGui.Button("Stop")) _raffleOn = false;
 		ImGui.SameLine();
-		if (ImGui.Button("Copy announcement")) Copy(_cfg.RaffleAnnounce.Replace("{max}", _cfg.RaffleMax > 0 ? _cfg.RaffleMax.ToString() : ""), "Announcement");
+		if (ImGui.Button("Copy announcement")) Copy(_cfg.RaffleAnnounce.Replace(" {max}", _cfg.RaffleMax > 0 && _cfg.RaffleMax != 999 ? " " + _cfg.RaffleMax : "").Replace("{max}", _cfg.RaffleMax > 0 && _cfg.RaffleMax != 999 ? _cfg.RaffleMax.ToString() : ""), "Announcement");
 		if (!_raffleOn && _rolls.Count > 0) { ImGui.SameLine(); if (ImGui.Button("Reset")) lock (_rolls) _rolls.Clear(); }
 		ImGui.TextColored(_raffleOn ? Good : Muted, _raffleOn ? "Collecting rolls from the chat – only the first roll of each player counts." : "Not running.");
 

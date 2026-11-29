@@ -878,7 +878,7 @@ public sealed class Plugin : IDalamudPlugin
 			if (inv == null) return;
 			if (open && !_tradeOpen)
 			{
-				_tradeGil = inv->GetInventoryItemCount(1);
+				_tradeGil = Gil(inv);
 				_tradePartner = Services.TargetManager.Target is IPlayerCharacter pc ? pc.Name.TextValue : "";
 				_tradeCheckAt = 0;
 			}
@@ -887,19 +887,30 @@ public sealed class Plugin : IDalamudPlugin
 			if (_tradeCheckAt > 0 && Environment.TickCount64 >= _tradeCheckAt)
 			{
 				_tradeCheckAt = 0;
-				long diff = inv->GetInventoryItemCount(1) - _tradeGil;
+				long diff = Gil(inv) - _tradeGil;
 				if (diff > 0) TradeReceived(diff, _tradePartner);
 			}
 		}
 		catch (Exception e) { Services.Log.Warning("trade: " + e.Message); }
 	}
 
+	private static unsafe long Gil(InventoryManager* inv)
+	{
+		long g = 0;
+		try { var c = inv->GetInventoryContainer(InventoryType.Currency); if (c != null) { var sl = c->GetInventorySlot(0); if (sl != null && sl->ItemId == 1) g = sl->Quantity; } } catch { }
+		if (g == 0) try { g = inv->GetInventoryItemCount(1); } catch { }
+		return g;
+	}
+
 	private void TradeReceived(long amount, string partner)
 	{
 		Link? l = Active;
-		if (l == null) return;
+		string why(string r) { Services.Chat.Print($"[Venuekit] {amount:N0} gil received – not counted: {r}"); return r; }
+		if (l == null) { why(_place == "" ? "you are not inside a house or apartment." : "this place is not saved as one of your venues (owner: /vk > Venue > 'Set this place as …')."); return; }
 		Info? i = L(l).info;
-		if (i == null || i.income.Count == 0 || i.night == null) return;
+		if (i == null) { why("Venuekit has not answered yet."); return; }
+		if (i.income.Count == 0) { why("Payroll is not active at " + l.Venue + "."); return; }
+		if (i.night == null) { why(l.Venue + " is not open right now (opening hours on venuekit.club)."); return; }
 		if (l.IncomeNight != i.night.night) { l.IncomeNight = i.night.night; l.Income.Clear(); l.IncomeSent = ""; }
 		string cat = i.income.Contains(_cfg.IncomeDefault) ? _cfg.IncomeDefault : _cfg.IncomeDefault == "Ignore" ? "" : i.income[0];
 		l.Income.Add(new IncomeEntry { At = Now, Amount = amount, Partner = partner, Cat = cat });

@@ -748,9 +748,9 @@ public sealed class Plugin : IDalamudPlugin
 	{
 		Link? l = Viewed;
 		if (l == null) return;
-		if (_paySlug != l.Slug || (_pay == null && !_busy && _payWeek == "")) { _pay = null; LoadPay(l, ""); }
+		if (_paySlug != l.Slug) { _pay = null; LoadPay(l, ""); }   // once per venue – then only the buttons load again
 		var p = _pay;
-		if (p == null) { ImGui.TextColored(Muted, "Loading..."); return; }
+		if (p == null) { ImGui.TextColored(Muted, _busy ? "Loading..." : "Could not load the payouts."); if (!_busy && ImGui.SmallButton("Try again##pt0")) LoadPay(l, ""); return; }
 		if (_busy) ImGui.BeginDisabled();
 		if (ImGui.SmallButton("<##pw")) LoadPay(l, p.prev);
 		ImGui.SameLine();

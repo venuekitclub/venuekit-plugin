@@ -90,6 +90,7 @@ public sealed class Plugin : IDalamudPlugin
 		public Buyout? buyout;
 		public HashSet<string>? tabs;     // null = every tab (older server)
 		public string logo = "";
+		public bool canPay;
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -144,6 +145,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (a == "raffle") { _open = true; _tab = 3; return; }
 		if (a == "door") { _open = true; _tab = 2; return; }
 		if (a == "bar") { _open = true; _tab = 4; return; }
+		if (a == "pay") { _open = true; _tab = 6; return; }
 		if (a == "djs" || a == "dj") { _open = true; _tab = 5; return; }
 		Toggle();
 	}
@@ -496,6 +498,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (r.TryGetProperty("live", out var lv) && lv.ValueKind == JsonValueKind.Number) i.live = lv.GetInt32();
 		i.buyout = ParseBuyout(r);
 		i.logo = Str(r, "logo");
+		i.canPay = Bool(r, "canPay");
 		if (r.TryGetProperty("tabs", out var tb) && tb.ValueKind == JsonValueKind.Array) { i.tabs = new HashSet<string>(); foreach (var t in tb.EnumerateArray()) i.tabs.Add(t.GetString() ?? ""); }
 		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
 		if (r.TryGetProperty("lineup", out var lu) && lu.ValueKind == JsonValueKind.Object && lu.TryGetProperty("sets", out var sets) && sets.ValueKind == JsonValueKind.Array)
@@ -635,6 +638,7 @@ public sealed class Plugin : IDalamudPlugin
 				if (Can("bar") && Tab("Bar", 4)) { DrawBar(); ImGui.EndTabItem(); }
 				if (Can("door") && Tab("Door", 2)) { DrawDoor(); ImGui.EndTabItem(); }
 				if (Can("raffle") && Tab("Raffle", 3)) { DrawRaffle(); ImGui.EndTabItem(); }
+				if (CanPay() && Tab("Pay", 6)) { DrawPay(); ImGui.EndTabItem(); }
 				ImGui.EndTabBar();
 			}
 			_tab = -1;
@@ -699,6 +703,91 @@ public sealed class Plugin : IDalamudPlugin
 		float h = tex.Height >= tex.Width ? size : size * tex.Height / Math.Max(1, tex.Width);
 		ImGui.Image(tex.Handle, new Vector2(w, h));
 		ImGui.SameLine();
+	}
+
+	// ---------- payouts (owner / managers / heads – same as Payroll → Payouts on the website) ----------
+	private bool CanPay() { Link? v = Viewed; return v != null && L(v).info?.canPay == true; }
+	private sealed class PayLine { public string person = "", name = "", ign = "", area = ""; public double nights, hours, total, open, carry, paidAmount; public bool paid, canUndo; }
+	private sealed class PayWeek { public string week = "", label = "", prev = "", next = "", currency = ""; public List<PayLine> lines = new(); }
+	private PayWeek? _pay;
+	private string _paySlug = "", _payWeek = "";
+	private static PayWeek ParsePay(JsonElement r)
+	{
+		var w = new PayWeek { week = Str(r, "week"), label = Str(r, "label"), prev = Str(r, "prev"), next = Str(r, "next"), currency = Str(r, "currency") };
+		if (r.TryGetProperty("lines", out var ls) && ls.ValueKind == JsonValueKind.Array)
+			foreach (var x in ls.EnumerateArray())
+			{
+				double N(string k) => x.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
+				w.lines.Add(new PayLine { person = Str(x, "person"), name = Str(x, "name"), ign = Str(x, "ign"), area = Str(x, "area"), nights = N("nights"), hours = N("hours"),
+					total = N("total"), open = N("open"), carry = N("carry"), paidAmount = N("paidAmount"), paid = Bool(x, "paid"), canUndo = Bool(x, "canUndo") });
+			}
+		return w;
+	}
+	private void LoadPay(Link l, string week)
+	{
+		_paySlug = l.Slug; _payWeek = week;
+		Run(async () =>
+		{
+			JsonElement r = await _api.Call("plugStaffPay", l.Slug, l.Key, week);
+			var p = ParsePay(r);
+			await Services.Framework.RunOnFrameworkThread(() => { _pay = p; _payWeek = p.week; });
+		});
+	}
+	private void MarkPaid(Link l, PayLine x, bool paid)
+	{
+		string week = _pay?.week ?? "";
+		Run(async () =>
+		{
+			JsonElement r = await _api.Call("plugStaffPayMark", l.Slug, l.Key, week, x.person, x.area, paid);
+			var p = ParsePay(r);
+			await Services.Framework.RunOnFrameworkThread(() => _pay = p);
+		});
+	}
+	private static string Gil(double v, string cur) => $"{Math.Round(v):N0} {cur}";
+	private void DrawPay()
+	{
+		Link? l = Viewed;
+		if (l == null) return;
+		if (_paySlug != l.Slug || (_pay == null && !_busy && _payWeek == "")) { _pay = null; LoadPay(l, ""); }
+		var p = _pay;
+		if (p == null) { ImGui.TextColored(Muted, "Loading..."); return; }
+		if (_busy) ImGui.BeginDisabled();
+		if (ImGui.SmallButton("<##pw")) LoadPay(l, p.prev);
+		ImGui.SameLine();
+		ImGui.TextColored(Ice, p.label);
+		ImGui.SameLine();
+		if (ImGui.SmallButton(">##nw")) LoadPay(l, p.next);
+		ImGui.SameLine();
+		if (ImGui.SmallButton("Refresh##pr")) LoadPay(l, p.week);
+		if (_busy) ImGui.EndDisabled();
+		if (p.lines.Count == 0) { ImGui.TextColored(Muted, "No payouts this week."); return; }
+		double open = p.lines.Sum(x => x.open);
+		ImGui.TextColored(open > 0 ? Fire : Good, open > 0 ? $"Still to pay: {Gil(open, p.currency)}" : "Everything is paid.");
+		string area = null!;
+		int n = 0;
+		foreach (var x in p.lines)
+		{
+			if (x.area != area) { area = x.area; ImGui.Spacing(); ImGui.TextColored(Ice, area); }
+			ImGui.Text(x.name);
+			ImGui.SameLine();
+			ImGui.TextColored(Muted, x.hours > 0 ? $"{x.hours:0.#} h" : x.nights > 0 ? $"{x.nights:0} nights" : "");
+			ImGui.SameLine();
+			if (x.open > 0) ImGui.TextColored(Fire, Gil(x.open, p.currency) + (x.carry > 0 ? $" (incl. {Gil(x.carry, p.currency)} from earlier)" : ""));
+			else ImGui.TextColored(Good, x.paid ? $"paid {Gil(x.paidAmount, p.currency)}" : Gil(x.total, p.currency));
+			ImGui.SameLine();
+			if (_busy) ImGui.BeginDisabled();
+			if (x.open > 0 && ImGui.SmallButton("Mark paid##mp" + n)) MarkPaid(l, x, true);
+			else if (x.open <= 0 && x.canUndo && ImGui.SmallButton("Undo##mu" + n)) MarkPaid(l, x, false);
+			if (_busy) ImGui.EndDisabled();
+			if (x.ign != "" && x.open > 0)
+			{
+				var pc = Services.ObjectTable.FirstOrDefault(o => o is IPlayerCharacter c && c.Name.TextValue.Equals(x.ign, StringComparison.OrdinalIgnoreCase));
+				if (pc != null) { ImGui.SameLine(); if (ImGui.SmallButton("Target##pt" + n)) Services.TargetManager.Target = pc; }
+			}
+			n++;
+		}
+		ImGui.Spacing();
+		Wrapped(Muted, "Same payouts as on venuekit.club (Payroll > Payouts). “Target” selects the staff member if they are nearby – trade the gil yourself, then press “Mark paid”.");
 	}
 
 	// tabs the owner allows for my areas (venue you are in, otherwise the one picked above)

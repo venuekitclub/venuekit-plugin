@@ -89,6 +89,7 @@ public sealed class Plugin : IDalamudPlugin
 		public int? live;
 		public Buyout? buyout;
 		public HashSet<string>? tabs;     // null = every tab (older server)
+		public string logo = "";
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -128,6 +129,7 @@ public sealed class Plugin : IDalamudPlugin
 		Services.PluginInterface.UiBuilder.OpenConfigUi -= Toggle;
 		foreach (string cmd in Commands) Services.CommandManager.RemoveHandler(cmd);
 		_api.Dispose();
+		foreach (var t in _logos.Values) t?.Dispose();
 	}
 
 	private void Save()
@@ -445,6 +447,7 @@ public sealed class Plugin : IDalamudPlugin
 		}
 		if (r.TryGetProperty("live", out var lv) && lv.ValueKind == JsonValueKind.Number) i.live = lv.GetInt32();
 		i.buyout = ParseBuyout(r);
+		i.logo = Str(r, "logo");
 		if (r.TryGetProperty("tabs", out var tb) && tb.ValueKind == JsonValueKind.Array) { i.tabs = new HashSet<string>(); foreach (var t in tb.EnumerateArray()) i.tabs.Add(t.GetString() ?? ""); }
 		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
 		if (r.TryGetProperty("lineup", out var lu) && lu.ValueKind == JsonValueKind.Object && lu.TryGetProperty("sets", out var sets) && sets.ValueKind == JsonValueKind.Array)
@@ -601,6 +604,7 @@ public sealed class Plugin : IDalamudPlugin
 		Link? v = Viewed, act = Active;
 		if (v == null) return;
 		string Label(Link l) => (l.Venue != "" ? l.Venue : l.Slug) + (act == l ? "  (you are here)" : "");
+		DrawLogo(v, 20);
 		if (_cfg.Links.Count == 1) { ImGui.TextColored(Ice, Label(v)); }
 		else
 		{
@@ -608,12 +612,45 @@ public sealed class Plugin : IDalamudPlugin
 			if (ImGui.BeginCombo("##venue", Label(v)))
 			{
 				foreach (var l in _cfg.Links)
-					if (ImGui.Selectable(Label(l), l == v)) _view = l.Slug;
+				{
+					DrawLogo(l, 16);
+					if (ImGui.Selectable(Label(l) + "##v" + l.Slug, l == v)) _view = l.Slug;
+				}
 				ImGui.EndCombo();
 			}
 		}
 		ImGui.SameLine();
 		ImGui.TextColored(Muted, "· " + v.Me);
+	}
+
+	// small venue logo in front of the name (downloaded once, kept for the session)
+	private readonly Dictionary<string, Dalamud.Interface.Textures.TextureWraps.IDalamudTextureWrap?> _logos = new();
+	private readonly HttpClient _logoHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+	private void DrawLogo(Link l, float size)
+	{
+		string url = L(l).info?.logo ?? "";
+		if (url == "") return;
+		if (url.StartsWith("/")) url = _cfg.BaseUrl.TrimEnd('/') + url;
+		if (!_logos.TryGetValue(url, out var tex))
+		{
+			_logos[url] = null;   // loading (or failed) – no logo until it is there
+			_ = Task.Run(async () =>
+			{
+				try
+				{
+					byte[] bytes = await _logoHttp.GetByteArrayAsync(url);
+					var wrap = await Services.TextureProvider.CreateFromImageAsync(bytes);
+					await Services.Framework.RunOnFrameworkThread(() => _logos[url] = wrap);
+				}
+				catch (Exception e) { Services.Log.Info("logo: " + e.Message); }
+			});
+			return;
+		}
+		if (tex == null) return;
+		float w = tex.Width >= tex.Height ? size : size * tex.Width / Math.Max(1, tex.Height);
+		float h = tex.Height >= tex.Width ? size : size * tex.Height / Math.Max(1, tex.Width);
+		ImGui.Image(tex.Handle, new Vector2(w, h));
+		ImGui.SameLine();
 	}
 
 	// tabs the owner allows for my areas (venue you are in, otherwise the one picked above)

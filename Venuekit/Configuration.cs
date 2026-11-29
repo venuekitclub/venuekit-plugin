@@ -17,6 +17,21 @@ internal sealed class Link
 	// stamps: hashes of the guests already reported tonight
 	public string StampNight = "";
 	public List<string> StampDone = new();
+	// gil received in trades tonight (partner names stay on this PC – only totals per category go to Venuekit)
+	public string IncomeNight = "";
+	public List<IncomeEntry> Income = new();
+	public string IncomeSent = "";
+}
+
+[Serializable]
+internal sealed class IncomeEntry
+{
+	public long At;
+	public long Amount;
+	public string Partner = "";
+	public string Cat = "";        // payroll category, "" = ignore
+	public bool TipIncluded;
+	public long Tip;
 }
 
 [Serializable]
@@ -48,6 +63,9 @@ internal sealed class Configuration : IPluginConfiguration
 	// door helper (names stay on this PC, in memory only)
 	public bool DoorHelper = true;
 	public bool DoorChat = false;              // also print "New guest: …" in your own chat log (only you see it)
+
+	// bar income
+	public string IncomeDefault = "Bar";
 
 	// raffle
 	public int RaffleMax = 999;

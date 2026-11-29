@@ -82,6 +82,10 @@ public sealed class Plugin : IDalamudPlugin
 		public bool stampsOn;
 		public int stampMin = 900;
 		public HashSet<string> chars = new();
+		public Dictionary<string, int> visits = new();
+		public List<string> income = new();
+		public List<(string name, string genre, long start, long end, string twitch)> sets = new();
+		public long lineupStart, lineupEnd;
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -135,6 +139,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (a == "raffle") { _open = true; _tab = 3; return; }
 		if (a == "door") { _open = true; _tab = 2; return; }
 		if (a == "bar") { _open = true; _tab = 4; return; }
+		if (a == "djs" || a == "dj") { _open = true; _tab = 5; return; }
 		Toggle();
 	}
 	private void Toggle() { _open = !_open; if (_open) _nextInfo = DateTime.MinValue; }
@@ -184,6 +189,7 @@ public sealed class Plugin : IDalamudPlugin
 	private void OnUpdate(IFramework fw)
 	{
 		DateTime now = DateTime.UtcNow;
+		if (_cfg.Links.Count > 0) WatchTrade();
 		if (now < _nextTick && !(_open && now >= _nextInfo)) return;
 		if (!Services.ClientState.IsLoggedIn || Services.ObjectTable.LocalPlayer == null) return;
 		string before = _place;
@@ -196,6 +202,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (now < _nextTick) return;
 		_nextTick = now.AddSeconds(TickSec);
 		foreach (var l in _cfg.Links.ToList()) CheckShouts(l);
+		SyncIncome();
 		Link? act = Active;
 		if (act != null && act.Slug != _lastActive) _view = act.Slug;   // walked into one of your venues → show it
 		_lastActive = act?.Slug ?? "";
@@ -211,7 +218,7 @@ public sealed class Plugin : IDalamudPlugin
 	private static string Sha(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
 
 	// ====================== PLAYERS AROUND (count · door · stamps) ======================
-	private sealed class Arrival { public string name = "", world = ""; public long at; public bool done; }
+	private sealed class Arrival { public string name = "", world = ""; public long at; public bool done; public bool linked; public int visits; }
 	private readonly List<Arrival> _arrivals = new();
 	private readonly HashSet<string> _doorSeen = new();       // names – memory only, never saved or sent
 	private string _doorKey = "";
@@ -240,13 +247,14 @@ public sealed class Plugin : IDalamudPlugin
 			string dk = name + "@" + world;
 			if (_cfg.DoorHelper && _doorSeen.Add(dk) && !first)
 			{
-				_arrivals.Insert(0, new Arrival { name = name, world = world, at = now });
+				string hh = world != "" ? Sha("vkch|" + name.Trim().ToLowerInvariant() + "@" + world.ToLowerInvariant()) : "";
+				_arrivals.Insert(0, new Arrival { name = name, world = world, at = now, linked = hh != "" && info.chars.Contains(hh), visits = hh != "" && info.visits.TryGetValue(hh, out int vv) ? vv : 0 });
 				if (_arrivals.Count > 50) _arrivals.RemoveAt(_arrivals.Count - 1);
 				if (_cfg.DoorChat) Services.Chat.Print($"[Venuekit] New guest: {name} ({world})");
 			}
 			else if (!_cfg.DoorHelper) _doorSeen.Add(dk);
 
-			if (open && info.stampsOn && world != "")
+			if (open && world != "" && info.chars.Count > 0)
 			{
 				string ch = Sha("vkch|" + name.Trim().ToLowerInvariant() + "@" + world.ToLowerInvariant());
 				if (info.chars.Contains(ch) && !l.StampDone.Contains(ch))
@@ -405,11 +413,19 @@ public sealed class Plugin : IDalamudPlugin
 				if (x.TryGetProperty("items", out var it) && it.ValueKind == JsonValueKind.Array) foreach (var t in it.EnumerateArray()) d.items.Add(t.GetString() ?? "");
 				i.drinks.Add(d);
 			}
-		if (r.TryGetProperty("stamps", out var st) && st.ValueKind == JsonValueKind.Object && Bool(st, "on"))
+		if (r.TryGetProperty("stamps", out var st) && st.ValueKind == JsonValueKind.Object)
 		{
-			i.stampsOn = true;
+			i.stampsOn = Bool(st, "on");
 			if (st.TryGetProperty("min", out var mn) && mn.ValueKind == JsonValueKind.Number) i.stampMin = mn.GetInt32();
 			if (st.TryGetProperty("chars", out var ch) && ch.ValueKind == JsonValueKind.Array) foreach (var h in ch.EnumerateArray()) i.chars.Add(h.GetString() ?? "");
+			if (st.TryGetProperty("visits", out var vi) && vi.ValueKind == JsonValueKind.Object) foreach (var p in vi.EnumerateObject()) if (p.Value.ValueKind == JsonValueKind.Number) i.visits[p.Name] = p.Value.GetInt32();
+		}
+		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
+		if (r.TryGetProperty("lineup", out var lu) && lu.ValueKind == JsonValueKind.Object && lu.TryGetProperty("sets", out var sets) && sets.ValueKind == JsonValueKind.Array)
+		{
+			i.lineupStart = lu.TryGetProperty("start", out var ls) && ls.ValueKind == JsonValueKind.Number ? ls.GetInt64() : 0;
+			i.lineupEnd = lu.TryGetProperty("end", out var le) && le.ValueKind == JsonValueKind.Number ? le.GetInt64() : 0;
+			foreach (var b in sets.EnumerateArray()) i.sets.Add((Str(b, "name"), Str(b, "genre"), b.GetProperty("start").GetInt64(), b.GetProperty("end").GetInt64(), Str(b, "twitch")));
 		}
 		var staff = new HashSet<string>();
 		if (r.TryGetProperty("staff", out var sf) && sf.ValueKind == JsonValueKind.Array)
@@ -526,6 +542,7 @@ public sealed class Plugin : IDalamudPlugin
 			{
 				if (Tab("Venue", 0)) { DrawVenue(); ImGui.EndTabItem(); }
 				if (Tab("Shouts", 1)) { DrawShouts(); ImGui.EndTabItem(); }
+				if (Tab("DJs", 5)) { DrawLineup(); ImGui.EndTabItem(); }
 				if (Tab("Bar", 4)) { DrawBar(); ImGui.EndTabItem(); }
 				if (Tab("Door", 2)) { DrawDoor(); ImGui.EndTabItem(); }
 				if (Tab("Raffle", 3)) { DrawRaffle(); ImGui.EndTabItem(); }
@@ -642,11 +659,13 @@ public sealed class Plugin : IDalamudPlugin
 		if (ImGui.Checkbox("Count guests automatically", ref cg)) { _cfg.CountGuests = cg; Save(); }
 		Wrapped(Muted, "Only the number is sent – never names. Only the saved location of a venue counts, members of the venue are not counted.");
 
-		if (i.stampsOn)
+		if (i.stampsOn || i.chars.Count > 0)
 		{
 			ImGui.Spacing();
 			ImGui.Separator();
-			ImGui.TextColored(Ice, "Stamp card");
+			ImGui.TextColored(Ice, i.stampsOn ? "Stamp card" : "Regulars");
+			if (!i.stampsOn) Wrapped(Muted, $"Guests who linked their character on venuekit.club are counted as a visit after {i.stampMin / 60} minutes – the Door tab shows your regulars.");
+			else
 			Wrapped(Muted, $"Guests who linked their character on venuekit.club get tonight's stamp after {i.stampMin / 60} minutes at the venue – automatically.");
 			string[] st; lock (x.stamped) st = x.stamped.ToArray();
 			if (st.Length > 0) Wrapped(Good, $"Stamped tonight ({st.Length}): " + string.Join(", ", st.Take(15)) + (st.Length > 15 ? " ..." : ""));
@@ -712,7 +731,10 @@ public sealed class Plugin : IDalamudPlugin
 		if (l == null) return;
 		Info? i = L(l).info;
 		if (i == null) { ImGui.TextColored(Muted, "Loading..."); return; }
-		if (_cfg.Links.Count > 1) ImGui.TextColored(Muted, "Bar menu of " + l.Venue);
+		if (_cfg.Links.Count > 1) ImGui.TextColored(Muted, "Bar of " + l.Venue);
+		if (ImGui.CollapsingHeader($"Orders ({_orders.Count(o => !o.done)})", ImGuiTreeNodeFlags.DefaultOpen)) DrawOrders(i);
+		if (i.income.Count > 0 && ImGui.CollapsingHeader("Gil received tonight")) DrawIncome(l, i);
+		if (!ImGui.CollapsingHeader("Menu", ImGuiTreeNodeFlags.DefaultOpen)) return;
 		if (i.drinks.Count == 0) { Wrapped(Muted, "No drinks yet – the owner or a head adds them on venuekit.club (Staff > Bar menu)."); return; }
 		ImGui.SetNextItemWidth(220);
 		ImGui.InputTextWithHint("##barsearch", "Search a drink or ingredient", ref _barSearch, 40);
@@ -738,6 +760,212 @@ public sealed class Plugin : IDalamudPlugin
 			ImGui.Spacing();
 		}
 	}
+
+	// ---------- order list (only on this PC) ----------
+	private sealed class Order { public string guest = "", drink = ""; public long at; public bool done; }
+	private readonly List<Order> _orders = new();
+	private string _orderGuest = "";
+	private int _orderDrink;
+	private void DrawOrders(Info i)
+	{
+		ImGui.SetNextItemWidth(150);
+		ImGui.InputTextWithHint("##og", "Guest", ref _orderGuest, 40);
+		ImGui.SameLine();
+		if (ImGui.SmallButton("Target")) { var t = Services.TargetManager.Target; if (t is IPlayerCharacter pc) _orderGuest = pc.Name.TextValue; }
+		ImGui.SameLine();
+		string[] names = i.drinks.Select(d => d.name).ToArray();
+		if (names.Length > 0)
+		{
+			_orderDrink = Math.Clamp(_orderDrink, 0, names.Length - 1);
+			ImGui.SetNextItemWidth(150);
+			ImGui.Combo("##od", ref _orderDrink, names, names.Length);
+			ImGui.SameLine();
+		}
+		bool can = _orderGuest.Trim() != "" && names.Length > 0;
+		if (!can) ImGui.BeginDisabled();
+		if (ImGui.SmallButton("Add")) { _orders.Add(new Order { guest = _orderGuest.Trim(), drink = names[_orderDrink], at = Now }); _orderGuest = ""; }
+		if (!can) ImGui.EndDisabled();
+		int n = 0;
+		foreach (var o in _orders.ToList())
+		{
+			bool d = o.done;
+			if (ImGui.Checkbox($"##ok{n}", ref d)) o.done = d;
+			ImGui.SameLine();
+			ImGui.TextColored(o.done ? Muted : Ice, Clock(o.at));
+			ImGui.SameLine();
+			ImGui.TextColored(o.done ? Muted : new Vector4(1, 1, 1, 1), $"{o.guest} – {o.drink}");
+			ImGui.SameLine();
+			if (ImGui.SmallButton("Open##oo" + n)) { var dr = i.drinks.FirstOrDefault(x => x.name == o.drink); if (dr != null) _barOpen = dr.id; }
+			ImGui.SameLine();
+			if (ImGui.SmallButton("x##ox" + n)) _orders.Remove(o);
+			n++;
+		}
+		if (_orders.Any(o => o.done) && ImGui.SmallButton("Remove done")) _orders.RemoveAll(o => o.done);
+		ImGui.Spacing();
+	}
+
+	// ---------- gil received in trades → payroll accounting (totals per category only) ----------
+	private string TipCat(Info i) => i.income.FirstOrDefault(c => c.Equals("Tips", StringComparison.OrdinalIgnoreCase) || c.Equals("Tip", StringComparison.OrdinalIgnoreCase)) ?? "";
+	private void DrawIncome(Link l, Info i)
+	{
+		string tipCat = TipCat(i);
+		string[] cats = i.income.Concat(new[] { "Ignore" }).ToArray();
+		int di = Math.Max(0, Array.IndexOf(cats, _cfg.IncomeDefault));
+		ImGui.SetNextItemWidth(130);
+		if (ImGui.Combo("New trades count as##idef", ref di, cats, cats.Length)) { _cfg.IncomeDefault = cats[di]; Save(); }
+		Wrapped(Muted, "Every trade in which you receive gil at the venue shows up here. Only the totals per category go to Venuekit (accounting) – no names.");
+		if (l.IncomeNight != (i.night?.night ?? "") || l.Income.Count == 0) { ImGui.TextColored(Muted, "No gil received tonight yet."); return; }
+		int n = 0;
+		foreach (var e in l.Income.ToList())
+		{
+			ImGui.TextColored(Muted, Clock(e.At));
+			ImGui.SameLine();
+			ImGui.Text($"{e.Amount:N0} gil");
+			ImGui.SameLine();
+			ImGui.TextColored(Muted, e.Partner);
+			ImGui.SameLine();
+			int ci = e.Cat == "" ? cats.Length - 1 : Math.Max(0, Array.IndexOf(cats, e.Cat));
+			ImGui.SetNextItemWidth(90);
+			if (ImGui.Combo("##ic" + n, ref ci, cats, cats.Length)) { e.Cat = ci == cats.Length - 1 ? "" : cats[ci]; Save(); }
+			if (tipCat != "" && e.Cat != "" && e.Cat != tipCat)
+			{
+				ImGui.SameLine();
+				bool ti = e.TipIncluded;
+				if (ImGui.Checkbox("Tip included##it" + n, ref ti)) { e.TipIncluded = ti; Save(); }
+				if (e.TipIncluded)
+				{
+					ImGui.SameLine();
+					ImGui.SetNextItemWidth(90);
+					int tip = (int)Math.Min(e.Tip, int.MaxValue);
+					if (ImGui.InputInt("##tip" + n, ref tip, 0)) { e.Tip = Math.Clamp(tip, 0, e.Amount); Save(); }
+				}
+			}
+			n++;
+		}
+		var t = IncomeTotals(l, i);
+		ImGui.Spacing();
+		ImGui.TextColored(Good, "Tonight: " + (t.Count == 0 ? "nothing" : string.Join(" · ", t.Select(kv => $"{kv.Key} {kv.Value:N0}"))));
+	}
+
+	private Dictionary<string, long> IncomeTotals(Link l, Info i)
+	{
+		string tipCat = TipCat(i);
+		var t = new Dictionary<string, long>();
+		void Add(string c, long v) { if (c == "" || v <= 0 || !i.income.Contains(c)) return; t[c] = (t.TryGetValue(c, out var o) ? o : 0) + v; }
+		foreach (var e in l.Income)
+		{
+			if (e.Cat == "") continue;
+			long tip = e.TipIncluded && tipCat != "" && e.Cat != tipCat ? Math.Clamp(e.Tip, 0, e.Amount) : 0;
+			Add(e.Cat, e.Amount - tip);
+			Add(tipCat, tip);
+		}
+		return t;
+	}
+
+	// trade window watch (every frame, cheap): gil when it opened → gil a moment after it closed
+	private bool _tradeOpen;
+	private long _tradeGil, _tradeCheckAt;
+	private string _tradePartner = "";
+	private unsafe void WatchTrade()
+	{
+		try
+		{
+			var stage = AtkStage.Instance();
+			if (stage == null || stage->RaptureAtkUnitManager == null) return;
+			var unit = stage->RaptureAtkUnitManager->GetAddonByName("Trade");
+			bool open = unit != null && unit->IsVisible;
+			var inv = InventoryManager.Instance();
+			if (inv == null) return;
+			if (open && !_tradeOpen)
+			{
+				_tradeGil = inv->GetInventoryItemCount(1);
+				_tradePartner = Services.TargetManager.Target is IPlayerCharacter pc ? pc.Name.TextValue : "";
+				_tradeCheckAt = 0;
+			}
+			if (!open && _tradeOpen) _tradeCheckAt = Environment.TickCount64 + 2500;   // gil arrives a moment after the window closes
+			_tradeOpen = open;
+			if (_tradeCheckAt > 0 && Environment.TickCount64 >= _tradeCheckAt)
+			{
+				_tradeCheckAt = 0;
+				long diff = inv->GetInventoryItemCount(1) - _tradeGil;
+				if (diff > 0) TradeReceived(diff, _tradePartner);
+			}
+		}
+		catch (Exception e) { Services.Log.Warning("trade: " + e.Message); }
+	}
+
+	private void TradeReceived(long amount, string partner)
+	{
+		Link? l = Active;
+		if (l == null) return;
+		Info? i = L(l).info;
+		if (i == null || i.income.Count == 0 || i.night == null) return;
+		if (l.IncomeNight != i.night.night) { l.IncomeNight = i.night.night; l.Income.Clear(); l.IncomeSent = ""; }
+		string cat = i.income.Contains(_cfg.IncomeDefault) ? _cfg.IncomeDefault : _cfg.IncomeDefault == "Ignore" ? "" : i.income[0];
+		l.Income.Add(new IncomeEntry { At = Now, Amount = amount, Partner = partner, Cat = cat });
+		Save();
+		Services.Chat.Print($"[Venuekit] {amount:N0} gil received" + (partner != "" ? $" from {partner}" : "") + (cat != "" ? $" – counted as {cat} (/vk bar to change)." : "."));
+	}
+
+	// send the totals when they changed (at most every 30 s)
+	private DateTime _nextIncome = DateTime.MinValue;
+	private void SyncIncome()
+	{
+		if (DateTime.UtcNow < _nextIncome || _busy) return;
+		foreach (var l in _cfg.Links)
+		{
+			Info? i = L(l).info;
+			if (i?.night == null || i.income.Count == 0 || l.IncomeNight != i.night.night) continue;
+			var t = IncomeTotals(l, i);
+			string sig = string.Join(";", t.OrderBy(k => k.Key).Select(k => k.Key + "=" + k.Value));
+			if (sig == l.IncomeSent) continue;
+			_nextIncome = DateTime.UtcNow.AddSeconds(30);
+			string night = i.night.night;
+			Run(async () =>
+			{
+				try { await _api.Call("plugStaffIncome", l.Slug, l.Key, night, t); l.IncomeSent = sig; Save(); }
+				catch (VenuekitApi.ApiException e) when (e.Auth) { Dropped(l, e.Message); }
+			});
+			return;
+		}
+	}
+
+	// ---------- DJ lineup tonight ----------
+	private void DrawLineup()
+	{
+		Link? l = Active ?? Viewed;
+		if (l == null) return;
+		Info? i = L(l).info;
+		if (i == null) { ImGui.TextColored(Muted, "Loading..."); return; }
+		if (_cfg.Links.Count > 1) ImGui.TextColored(Muted, "Lineup of " + l.Venue);
+		long now = Now;
+		if (i.sets.Count == 0) { ImGui.TextColored(Muted, "No DJ sets tonight."); }
+		int n = 0;
+		var cur = i.sets.FirstOrDefault(x => x.start <= now && now < x.end);
+		var next = i.sets.FirstOrDefault(x => x.start > now);
+		if (cur.name != null) ImGui.TextColored(Fire, $"Live now: {cur.name}" + (cur.genre != "" ? $" · {cur.genre}" : "") + $" (until {Clock(cur.end)})");
+		if (next.name != null) ImGui.TextColored(Ice, $"Next: {next.name} in {Mins(next.start - now)}");
+		ImGui.Spacing();
+		foreach (var x in i.sets)
+		{
+			bool live = x.start <= now && now < x.end, past = x.end <= now;
+			var col = live ? Fire : past ? Muted : new Vector4(1, 1, 1, 1);
+			ImGui.TextColored(col, $"{Clock(x.start)}–{Clock(x.end)}  {x.name}" + (x.genre != "" ? $" · {x.genre}" : ""));
+			if (x.twitch != "")
+			{
+				ImGui.SameLine();
+				if (ImGui.SmallButton("Copy Twitch##tw" + n)) Copy(x.twitch, "Twitch link of " + x.name);
+			}
+			n++;
+		}
+		if (i.night != null)
+		{
+			ImGui.Spacing();
+			long close = i.night.end;
+			ImGui.TextColored(Muted, now < close ? $"Closing at {Clock(close)} (in {Mins(close - now)})" : "Closing time has passed.");
+		}
+	}
+	private static string Mins(long sec) { long m = Math.Max(0, sec) / 60; return m >= 60 ? $"{m / 60} h {m % 60} min" : $"{m} min"; }
 
 	// "2x Cherry Blossom Cocktail" → amount + the game item (English name, shown in your client language, with icon and how many you carry)
 	private sealed class GameItem { public uint id; public uint icon; public string name = ""; }
@@ -882,7 +1110,7 @@ public sealed class Plugin : IDalamudPlugin
 		ImGui.SameLine();
 		bool chat = _cfg.DoorChat;
 		if (ImGui.Checkbox("Also in my chat log", ref chat)) { _cfg.DoorChat = chat; Save(); }
-		Wrapped(Muted, "Players who come into the venue while you are there. Click a name to target them – then use your welcome macros. Only on your PC, nothing is sent.");
+		Wrapped(Muted, "Players who come into the venue while you are there. Click a name to target them – then use your welcome macros. Guests who linked their character on venuekit.club show how often they visited. Only on your PC, nothing is sent.");
 		ImGui.Spacing();
 		Link? act = Active;
 		if (act == null) ImGui.TextColored(Muted, "You are not at one of your venues.");
@@ -900,6 +1128,13 @@ public sealed class Plugin : IDalamudPlugin
 			if (!near) ImGui.EndDisabled();
 			ImGui.SameLine();
 			ImGui.TextColored(Muted, a.world + (near ? "" : " · left"));
+			if (a.linked)
+			{
+				ImGui.SameLine();
+				if (a.visits >= 3) ImGui.TextColored(Fire, $"* Regular · {a.visits} visits");
+				else if (a.visits > 0) ImGui.TextColored(Ice, $"{a.visits + 1}. visit");
+				else ImGui.TextColored(Good, "First visit!");
+			}
 		}
 		if (_arrivals.Count > 0 && ImGui.SmallButton("Clear list")) _arrivals.Clear();
 	}

@@ -161,11 +161,12 @@ public sealed class Plugin : IDalamudPlugin
 		Add("shirogane", 641, 649, 650, 651, 652, 653, 655);
 		Add("empyreum", 979, 980, 981, 982, 983, 984, 999);
 	}
-	private static readonly Dictionary<string, string> DistrictName = new()
+	private static readonly Dictionary<string, string> DistrictName = new(StringComparer.Ordinal)
 	{
 		["mist"] = "Mist", ["lavender"] = "Lavender Beds", ["goblet"] = "The Goblet", ["shirogane"] = "Shirogane", ["empyreum"] = "Empyreum"
 	};
 
+	private string _placeWhy = "";   // why no place was detected (shown in the Venue tab, helps with support)
 	private unsafe void UpdatePlace()
 	{
 		_place = ""; _placeLabel = "";
@@ -173,11 +174,22 @@ public sealed class Plugin : IDalamudPlugin
 		if (me == null) return;
 		_myName = me.Name.TextValue;
 		_myWorld = me.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
-		if (!District.TryGetValue((ushort)Services.ClientState.TerritoryType, out string? d)) return;
+		ushort terr = (ushort)Services.ClientState.TerritoryType;
 		HousingManager* hm = HousingManager.Instance();
-		if (hm == null || !hm->IsInside()) return;
+		if (hm == null) { _placeWhy = $"t{terr} · no housing"; return; }
+		bool inside = hm->IsInside();
 		int ward = hm->GetCurrentWard() + 1, plot = hm->GetCurrentPlot(), div = hm->GetCurrentDivision(), room = hm->GetCurrentRoom();
-		if (ward <= 0) return;
+		_placeWhy = $"t{terr} · in {(inside ? 1 : 0)} · w{ward} · p{plot} · d{div} · r{room}";
+		if (!inside || ward <= 0) return;
+		// district: known housing areas, otherwise the zone name of the territory (new or unusual interiors)
+		if (!District.TryGetValue(terr, out string? d))
+		{
+			string zone = "";
+			try { zone = Services.Data.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(terr)?.PlaceNameZone.ValueNullable?.Name.ExtractText() ?? ""; } catch { }
+			string z = zone.ToLowerInvariant();
+			d = z.Contains("mist") ? "mist" : z.Contains("lavender") ? "lavender" : z.Contains("goblet") ? "goblet" : z.Contains("shirogane") ? "shirogane" : z.Contains("empyreum") ? "empyreum" : "t" + terr;
+			if (!DistrictName.ContainsKey(d)) DistrictName[d] = zone != "" ? zone : "Housing " + terr;
+		}
 		uint world = me.CurrentWorld.RowId;
 		string p = plot < 0 ? "m" + (-plot) : (plot + 1).ToString();
 		_place = $"w{world}-{d}-{ward}-{p}-{div}-{Math.Max(0, room)}";
@@ -649,7 +661,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (here) ImGui.TextColored(Good, "You are at this venue.");
 		else if (act != null) Wrapped(Muted, "You are at " + act.Venue + " right now – this venue does not count there.");
 		else if (_place != "") Wrapped(Muted, _placeLabel + " – not saved for this venue.");
-		else ImGui.TextColored(Muted, "Not at the venue.");
+		else { ImGui.TextColored(Muted, "Not at the venue."); if (_placeWhy != "") { ImGui.SameLine(); ImGui.TextColored(new Vector4(0.45f, 0.45f, 0.5f, 1), "(" + _placeWhy + ")"); } }
 		if (i.places.Count == 0)
 			Wrapped(Fire, i.canPlace ? "No venue location saved yet – stand inside the venue and press the button below." : "The owner has not saved the venue location yet.");
 		if (i.canPlace && _place != "" && (act == null || act == l))

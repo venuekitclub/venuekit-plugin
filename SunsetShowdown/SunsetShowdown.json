@@ -1,0 +1,18 @@
+{
+    "Name": "Sunset Showdown",
+    "Author": "Venuekit",
+    "Punchline": "Your Venuekit trading card album and Sunset Showdown – right in the game.",
+    "Description": "The trading cards of your FFXIV venues (venuekit.club), right in the game.\n\nConnect the plugin with your album: on venuekit.club/cards make a connect code and enter it here (/showdown). Works with or without Discord.\n\n- Album: every venue you collect, all cards with pictures, rarities and finishes – click a card to see it big.\n- Booster packs: enter a code from a venue and open the pack in the game, card by card.\n- Inbox: messages for albums without Discord.\n\nCards, packs and rules all come from venuekit.club – new cards show up without a plugin update.\n\nCommands: /showdown (or /ssd) · /showdown CODE opens a pack right away.\n\nThis plugin never sends chat messages for you.",
+    "RepoUrl": "https://github.com/venuekitclub/venuekit-plugin",
+    "IconUrl": "https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/SunsetShowdown/images/icon.png",
+    "Tags": [
+        "venue",
+        "venuekit",
+        "cards",
+        "trading cards",
+        "card game",
+        "collection",
+        "social"
+    ],
+    "Changelog": "0.1.0\n- First version: connect your album, see all your cards, open booster packs in the game, inbox."
+}

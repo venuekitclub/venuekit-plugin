@@ -25,42 +25,76 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile latest.zip
           Expand-Archive -Force latest.zip $dir
-          Get-Content "$dir\Dalamud.deps.json" -TotalCount 5 -ErrorAction SilentlyContinue
 
-      - name: Build
+      # each plugin builds on its own – a broken build of one never stops the other
+      - name: Build Venuekit (staff)
+        id: vk
+        continue-on-error: true
         shell: pwsh
         run: dotnet build Venuekit/Venuekit.csproj -c Release -p:Platform=x64
 
-      - name: List output
+      - name: Build Sunset Showdown
+        id: sd
+        continue-on-error: true
         shell: pwsh
-        run: Get-ChildItem -Recurse out\Venuekit | Select-Object FullName, Length
+        run: dotnet build SunsetShowdown/SunsetShowdown.csproj -c Release -p:Platform=x64
 
-      - name: List zip
+      - name: List zips
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          [System.IO.Compression.ZipFile]::OpenRead("$PWD\out\Venuekit\latest.zip").Entries | ForEach-Object { "$($_.FullName)  $($_.Length)" }
+          foreach ($z in @("out\Venuekit\latest.zip", "out-sd\SunsetShowdown\latest.zip")) {
+            if (Test-Path $z) { "== $z"; [System.IO.Compression.ZipFile]::OpenRead("$PWD\$z").Entries | ForEach-Object { "$($_.FullName)  $($_.Length)" } }
+            else { "== $z missing" }
+          }
 
-      - name: Release + repo.json
+      - name: Releases + repo.json
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $m = Get-Content out\Venuekit\Venuekit.json -Raw | ConvertFrom-Json
-          $v = $m.AssemblyVersion
-          $tag = "v$v"
-          $exists = gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) { gh release upload $tag out\Venuekit\latest.zip --clobber }
-          else { gh release create $tag out\Venuekit\latest.zip --title "Venuekit $v" --notes "$($m.Changelog)" }
-          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/latest.zip"
-          $m | Add-Member -Force NoteProperty DownloadLinkInstall $url
-          $m | Add-Member -Force NoteProperty DownloadLinkUpdate $url
-          $m | Add-Member -Force NoteProperty DownloadLinkTesting $url
-          $m | Add-Member -Force NoteProperty IsTestingExclusive $false
-          $m | Add-Member -Force NoteProperty LastUpdate ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
-          ConvertTo-Json @($m) -Depth 5 | Set-Content -Encoding utf8 repo.json
+          $old = @()
+          if (Test-Path repo.json) { try { $old = @(Get-Content repo.json -Raw | ConvertFrom-Json) } catch { $old = @() } }
+          $list = @()
+          $plugins = @(
+            @{ Name = "Venuekit"; Out = "out\Venuekit"; Prefix = "v"; Title = "Venuekit" },
+            @{ Name = "SunsetShowdown"; Out = "out-sd\SunsetShowdown"; Prefix = "sd-v"; Title = "Sunset Showdown" }
+          )
+          foreach ($p in $plugins) {
+            $prev = $old | Where-Object { $_.InternalName -eq $p.Name } | Select-Object -First 1
+            $zip = "$($p.Out)\latest.zip"
+            $man = "$($p.Out)\$($p.Name).json"
+            if (!(Test-Path $zip) -or !(Test-Path $man)) {
+              "$($p.Name): no build – keeping the published version"
+              if ($prev) { $list += $prev }
+              continue
+            }
+            $m = Get-Content $man -Raw | ConvertFrom-Json
+            $v = $m.AssemblyVersion
+            $tag = "$($p.Prefix)$v"
+            gh release view $tag *> $null
+            $isNew = $LASTEXITCODE -ne 0
+            if ($isNew) { gh release create $tag $zip --title "$($p.Title) $v" --notes "$($m.Changelog)" --latest=false }
+            else { gh release upload $tag $zip --clobber }
+            $url = "https://github.com/${{ github.repository }}/releases/download/$tag/latest.zip"
+            $m | Add-Member -Force NoteProperty DownloadLinkInstall $url
+            $m | Add-Member -Force NoteProperty DownloadLinkUpdate $url
+            $m | Add-Member -Force NoteProperty DownloadLinkTesting $url
+            $m | Add-Member -Force NoteProperty IsTestingExclusive $false
+            $last = if (!$isNew -and $prev -and $prev.AssemblyVersion -eq $v -and $prev.LastUpdate) { $prev.LastUpdate } else { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+            $m | Add-Member -Force NoteProperty LastUpdate $last
+            $list += $m
+          }
+          ConvertTo-Json @($list) -Depth 5 | Set-Content -Encoding utf8 repo.json
           git config user.name "venuekit-bot"
           git config user.email "actions@users.noreply.github.com"
           git add repo.json
           git diff --cached --quiet
-          if ($LASTEXITCODE -ne 0) { git commit -m "repo.json for $tag [skip ci]"; git push }
+          if ($LASTEXITCODE -ne 0) { git commit -m "repo.json [skip ci]"; git push }
+
+      - name: Fail if a build failed
+        if: steps.vk.outcome == 'failure' || steps.sd.outcome == 'failure'
+        shell: pwsh
+        run: |
+          "Venuekit: ${{ steps.vk.outcome }} · Sunset Showdown: ${{ steps.sd.outcome }}"
+          exit 1

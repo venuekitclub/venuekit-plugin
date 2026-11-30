@@ -1,6 +1,11 @@
-# Venuekit – staff plugin for FFXIV (Dalamud)
+# Venuekit plugins for FFXIV (Dalamud)
 
-The in-game companion for venue staff on [venuekit.club](https://venuekit.club).
+This repository has two plugins for [venuekit.club](https://venuekit.club):
+
+- **Venuekit** (`Venuekit/`) – the in-game companion for venue staff
+- **Sunset Showdown** (`SunsetShowdown/`) – your trading card album in the game (`/showdown`): connect it with a code from your album on venuekit.club/cards, see your cards, open booster packs
+
+## Venuekit (staff)
 
 - `/venuekit` or `/vk` – open the Venuekit window
 - **Connect** once with a code from the website (*My profile → Make a connect code*)
@@ -14,8 +19,8 @@ The plugin never sends chat messages for you.
 ## Install
 1. In-game: `/xlsettings` → **Experimental** → **Custom Plugin Repositories**
 2. Add `https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/repo.json`, tick the box, save
-3. `/xlplugins` → search **Venuekit** → install
-4. Type `/vk` and enter your connect code.
+3. `/xlplugins` → search **Venuekit** or **Sunset Showdown** → install
+4. Venuekit: type `/vk` and enter your connect code. Sunset Showdown: type `/showdown` and enter the code from your album.
 
 ## License
 GNU GPL v3 (see `LICENSE`). The Venuekit website and server are separate and not part of this repository.

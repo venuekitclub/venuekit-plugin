@@ -1,0 +1,139 @@
+using System.Text.Json;
+
+namespace SunsetShowdown;
+
+// A Sunset Showdown match as venuekit.club sends it (gs/Showdown.js sdView_) – always from my side: "mine" = me.
+internal sealed class Fighter
+{
+	public string Ref = "", Name = "", El = "", Sk = "", Arch = "";
+	public int Atk, Max, Hp, AtkNow, Stacks, Ab, Rb;
+	public bool Burn, Shield, Silenced;
+	public Card? Card;
+	public Venue Venue = new();
+	public bool Alive => Hp > 0;
+
+	public static Fighter? Parse(JsonElement c)
+	{
+		if (c.ValueKind != JsonValueKind.Object) return null;
+		var f = new Fighter
+		{
+			Ref = J.Str(c, "ref"), Name = J.Str(c, "name"), El = J.Str(c, "el"), Sk = J.Str(c, "sk"), Arch = J.Str(c, "arch"),
+			Atk = J.Int(c, "atk"), Max = J.Int(c, "max"), Hp = J.Int(c, "hp"), AtkNow = J.Int(c, "atkNow"),
+			Stacks = J.Int(c, "stacks"), Ab = J.Int(c, "ab"), Rb = J.Int(c, "rb"),
+			Burn = J.Truthy(c, "burn"), Shield = J.Truthy(c, "shield"), Silenced = J.Bool(c, "silenced"),
+		};
+		if (c.TryGetProperty("card", out var cc) && cc.ValueKind == JsonValueKind.Object && !J.Bool(cc, "gone"))
+		{
+			f.Card = Card.Parse(cc);
+			if (cc.TryGetProperty("venue", out var v)) f.Venue = VenueInfo.Of(v);
+		}
+		f.Card ??= new Card { Name = f.Name };
+		// the card as it fights right now: current attack, max HP of this match
+		f.Card.Sd = new SdStats { Atk = f.AtkNow > 0 ? f.AtkNow : f.Atk, Hp = f.Max, El = f.El, Sk = f.Sk, Arch = f.Arch };
+		f.Card.Count = 0; f.Card.IsNew = false;
+		return f;
+	}
+}
+
+// one entry of the battle log
+internal sealed class Ev
+{
+	public string T = "", S = "", Win = "", Ca = "", Cb = "", Ko = "", Text = "", Card = "", Sk = "", Name = "";
+	public int L = -1, N, A, B, Dmg, Allin, Back;
+	public bool Nosw, Bonus;
+
+	public static Ev Parse(JsonElement e) => new()
+	{
+		T = J.Str(e, "t"), S = J.Str(e, "s"), Win = J.Str(e, "win"), Ca = J.Str(e, "ca"), Cb = J.Str(e, "cb"), Ko = J.Str(e, "ko"),
+		Text = J.Str(e, "text"), Card = J.Str(e, "card"), Sk = J.Str(e, "sk"), Name = J.Str(e, "name"),
+		L = e.TryGetProperty("l", out var l) && l.ValueKind == JsonValueKind.Number ? l.GetInt32() : -1,
+		N = J.Int(e, "n"), A = J.Int(e, "a"), B = J.Int(e, "b"), Dmg = J.Int(e, "dmg"), Allin = J.Int(e, "allin"), Back = J.Int(e, "back"),
+		Nosw = J.Truthy(e, "nosw"), Bonus = J.Truthy(e, "bonus"),
+	};
+	public static List<Ev> List(JsonElement r, string k)
+	{
+		var l = new List<Ev>();
+		if (r.TryGetProperty(k, out var a) && a.ValueKind == JsonValueKind.Array) foreach (var e in a.EnumerateArray()) if (e.ValueKind == JsonValueKind.Object) l.Add(Parse(e));
+		return l;
+	}
+}
+
+internal sealed class Game
+{
+	public string Id = "", Mode = "", Status = "", Phase = "", MeName = "", OppName = "", Winner = "", GaveUp = "", Moon = "";
+	public string FieldName = "", FieldText = "", OppFieldName = "", OppFieldText = "";
+	public bool Ai, Picked, OppPicked, Ready, OppReady, Waiting, OppGame, OldRules;
+	public int V, Round, Lane = -1, Max, ReactLeft;
+	public int? RollMe, RollOpp, EffMe, EffOpp;
+	public int[]? Sw, OppSw;
+	public Dictionary<int, int> Plan = new();
+	public List<Fighter?> Mine = new(), Theirs = new();
+	public List<Ev> Cur = new(), Last = new(), Log = new();
+
+	public static Game Parse(JsonElement r)
+	{
+		var g = new Game
+		{
+			Id = J.Str(r, "id"), Mode = J.Str(r, "mode"), Status = J.Str(r, "status"), Phase = J.Str(r, "phase"),
+			Winner = J.Str(r, "winner"), GaveUp = J.Str(r, "gaveUp"), Moon = J.Str(r, "moon"),
+			Ai = J.Bool(r, "ai"), Picked = J.Bool(r, "picked"), OppPicked = J.Bool(r, "oppPicked"), Ready = J.Bool(r, "ready"), OppReady = J.Bool(r, "oppReady"),
+			Waiting = J.Bool(r, "waiting"), OppGame = J.Bool(r, "oppGame"), OldRules = J.Bool(r, "oldRules"),
+			V = J.Int(r, "v"), Round = J.Int(r, "round"), Max = J.Int(r, "max"), ReactLeft = J.Int(r, "reactLeft"),
+		};
+		if (r.TryGetProperty("lane", out var ln) && ln.ValueKind == JsonValueKind.Number) g.Lane = ln.GetInt32();
+		if (r.TryGetProperty("me", out var me)) g.MeName = J.Str(me, "name");
+		if (r.TryGetProperty("opp", out var op)) g.OppName = J.Str(op, "name");
+		if (r.TryGetProperty("field", out var fi) && fi.ValueKind == JsonValueKind.Object) { g.FieldName = J.Str(fi, "name"); g.FieldText = J.Str(fi, "text"); }
+		if (r.TryGetProperty("oppField", out var of) && of.ValueKind == JsonValueKind.Object) { g.OppFieldName = J.Str(of, "name"); g.OppFieldText = J.Str(of, "text"); }
+		g.Sw = Pair(r, "sw"); g.OppSw = Pair(r, "oppSw");
+		if (r.TryGetProperty("plan", out var pl) && pl.ValueKind == JsonValueKind.Object)
+			foreach (var p in pl.EnumerateObject())
+				if (int.TryParse(p.Name, out int L) && p.Value.ValueKind == JsonValueKind.Object) g.Plan[L] = J.Int(p.Value, "t");
+		if (r.TryGetProperty("mine", out var m) && m.ValueKind == JsonValueKind.Array) foreach (var c in m.EnumerateArray()) g.Mine.Add(Fighter.Parse(c));
+		if (r.TryGetProperty("theirs", out var t) && t.ValueKind == JsonValueKind.Array) foreach (var c in t.EnumerateArray()) g.Theirs.Add(Fighter.Parse(c));
+		if (r.TryGetProperty("rolls", out var ro) && ro.ValueKind == JsonValueKind.Object)
+		{
+			g.RollMe = NInt(ro, "me"); g.RollOpp = NInt(ro, "opp"); g.EffMe = NInt(ro, "meEff"); g.EffOpp = NInt(ro, "oppEff");
+		}
+		g.Cur = Ev.List(r, "cur"); g.Last = Ev.List(r, "last"); g.Log = Ev.List(r, "log");
+		return g;
+	}
+	private static int[]? Pair(JsonElement r, string k)
+	{
+		if (!r.TryGetProperty(k, out var a) || a.ValueKind != JsonValueKind.Array) return null;
+		var l = a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToArray();
+		return l.Length == 2 ? l : null;
+	}
+	private static int? NInt(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+	public Fighter? MineAt(int L) => L >= 0 && L < Mine.Count ? Mine[L] : null;
+	public Fighter? TheirsAt(int L) => L >= 0 && L < Theirs.Count ? Theirs[L] : null;
+}
+
+internal sealed class GameRow { public string Id = "", Mode = "", Status = "", Opp = "", OppId = ""; public bool Mine; public bool? Won; }
+internal sealed class Deck { public int Slot; public string Name = "", Field = ""; public List<string> Cards = new(); }
+
+internal sealed class SdData
+{
+	public List<GameRow> Games = new();
+	public List<Deck> Decks = new();
+
+	public static SdData Parse(JsonElement r)
+	{
+		var d = new SdData();
+		if (r.TryGetProperty("games", out var gs) && gs.ValueKind == JsonValueKind.Array)
+			foreach (var g in gs.EnumerateArray())
+				d.Games.Add(new GameRow
+				{
+					Id = J.Str(g, "id"), Mode = J.Str(g, "mode"), Status = J.Str(g, "status"), Opp = J.Str(g, "opp"), OppId = J.Str(g, "oppId"), Mine = J.Bool(g, "mine"),
+					Won = g.TryGetProperty("won", out var w) && (w.ValueKind == JsonValueKind.True || w.ValueKind == JsonValueKind.False) ? w.GetBoolean() : null,
+				});
+		if (r.TryGetProperty("decks", out var ds) && ds.ValueKind == JsonValueKind.Array)
+			foreach (var x in ds.EnumerateArray())
+			{
+				var k = new Deck { Slot = J.Int(x, "slot"), Name = J.Str(x, "name"), Field = J.Str(x, "field") };
+				if (x.TryGetProperty("cards", out var cs) && cs.ValueKind == JsonValueKind.Array) foreach (var c in cs.EnumerateArray()) if (c.ValueKind == JsonValueKind.String) k.Cards.Add(c.GetString() ?? "");
+				d.Decks.Add(k);
+			}
+		return d;
+	}
+}

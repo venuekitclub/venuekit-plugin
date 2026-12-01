@@ -13,4 +13,7 @@ internal sealed class Services
 	[PluginService] public static IFramework Framework { get; private set; } = null!;
 	[PluginService] public static IClientState ClientState { get; private set; } = null!;
 	[PluginService] public static ITextureProvider TextureProvider { get; private set; } = null!;
+	[PluginService] public static IObjectTable ObjectTable { get; private set; } = null!;
+	[PluginService] public static ITargetManager TargetManager { get; private set; } = null!;
+	[PluginService] public static IContextMenu ContextMenu { get; private set; } = null!;
 }

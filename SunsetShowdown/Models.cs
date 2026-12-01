@@ -16,7 +16,8 @@ internal sealed class Card
 	public List<int> Serials = new();
 	public List<string> Packs = new();
 	public SdStats? Sd;
-	public bool Effect;              // a Showdown effect card (item / trap) – no ATK / HP
+	public bool Effect;              // a Showdown effect card (item / field) – no ATK / HP
+	public string FxKind = "", FxName = "", FxText = "";
 
 	public static Card Parse(JsonElement c)
 	{
@@ -38,6 +39,7 @@ internal sealed class Card
 		if (c.TryGetProperty("sd", out var sd) && sd.ValueKind == JsonValueKind.Object)
 			x.Sd = new SdStats { Atk = J.Int(sd, "atk"), Hp = J.Int(sd, "hp"), El = J.Str(sd, "el"), Sk = J.Str(sd, "sk"), Arch = J.Str(sd, "arch") };
 		x.Effect = c.TryGetProperty("sdFx", out var fx) && fx.ValueKind == JsonValueKind.Object;
+		if (x.Effect) { x.FxKind = J.Str(fx, "kind"); x.FxName = J.Str(fx, "name"); x.FxText = J.Str(fx, "text"); }
 		if (x.Rarity == "secret" || x.Signed) x.Number = Math.Max(x.Number, 0);
 		return x;
 	}
@@ -73,13 +75,18 @@ internal sealed class Venue
 	}
 }
 
+internal static class VenueInfo
+{
+	public static Venue Of(JsonElement v) => new() { Slug = J.Str(v, "slug"), Name = J.Str(v, "name"), Logo = J.Str(v, "logoUrl"), Primary = J.Str(v, "colorPrimary"), Accent = J.Str(v, "colorAccent"), Dj = J.Bool(v, "dj") };
+}
+
 internal sealed class InboxMsg { public string Id = "", At = "", Text = ""; public bool Read; }
 
-internal sealed class SkillInfo { public string Name = "", Kind = "", Text = ""; }
+internal sealed class SkillInfo { public string Name = "", Kind = "", Text = "", Target = ""; }
 
 internal sealed class Album
 {
-	public string Name = "", CharName = "", CharWorld = "";
+	public string Name = "", CharName = "", CharWorld = "", Did = "";
 	public bool NoDiscord, Showdown;
 	public List<Venue> Venues = new();
 	public List<InboxMsg> Inbox = new();
@@ -87,7 +94,7 @@ internal sealed class Album
 
 	public static Album Parse(JsonElement r)
 	{
-		var a = new Album { Name = J.Str(r, "name"), NoDiscord = J.Bool(r, "noDiscord"), Showdown = J.Bool(r, "showdown") };
+		var a = new Album { Name = J.Str(r, "name"), Did = J.Str(r, "did"), NoDiscord = J.Bool(r, "noDiscord"), Showdown = J.Bool(r, "showdown") };
 		if (r.TryGetProperty("char", out var ch) && ch.ValueKind == JsonValueKind.Object) { a.CharName = J.Str(ch, "name"); a.CharWorld = J.Str(ch, "world"); }
 		if (r.TryGetProperty("venues", out var vs) && vs.ValueKind == JsonValueKind.Array)
 			foreach (var v in vs.EnumerateArray()) a.Venues.Add(Venue.Parse(v));
@@ -95,7 +102,7 @@ internal sealed class Album
 			foreach (var m in ib.EnumerateArray()) a.Inbox.Add(new InboxMsg { Id = J.Str(m, "id"), At = J.Str(m, "at"), Text = J.Str(m, "text"), Read = J.Bool(m, "read") });
 		if (r.TryGetProperty("sdInfo", out var si) && si.ValueKind == JsonValueKind.Object && si.TryGetProperty("skills", out var sk) && sk.ValueKind == JsonValueKind.Array)
 			foreach (var s in sk.EnumerateArray())
-				a.Skills[J.Str(s, "id")] = new SkillInfo { Name = J.Str(s, "name"), Kind = J.Str(s, "kind"), Text = J.Str(s, "text") };
+				a.Skills[J.Str(s, "id")] = new SkillInfo { Name = J.Str(s, "name"), Kind = J.Str(s, "kind"), Text = J.Str(s, "text"), Target = J.Str(s, "target") };
 		return a;
 	}
 }
@@ -124,6 +131,12 @@ internal static class J
 {
 	public static string Str(JsonElement e, string k, string def = "") =>
 		e.ValueKind == JsonValueKind.Object && e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? def : def;
+	// true, a non-zero number or a non-empty string
+	public static bool Truthy(JsonElement e, string k)
+	{
+		if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(k, out var v)) return false;
+		return v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.Number => v.TryGetDouble(out double d) && d != 0, JsonValueKind.String => (v.GetString() ?? "") != "", JsonValueKind.Object => true, JsonValueKind.Array => true, _ => false };
+	}
 	public static bool Bool(JsonElement e, string k) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
 	public static int Int(JsonElement e, string k)
 	{

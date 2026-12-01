@@ -92,8 +92,8 @@ internal static class CardArt
 	public static string Fit(string s, float size, float maxW)
 	{
 		if (TextW(s, size) <= maxW) return s;
-		while (s.Length > 1 && TextW(s + "…", size) > maxW) s = s[..^1];
-		return s.TrimEnd() + "…";
+		while (s.Length > 1 && TextW(s + "...", size) > maxW) s = s[..^1];
+		return s.TrimEnd() + "...";
 	}
 	public static List<string> Wrap(string s, float size, float maxW, int maxLines)
 	{

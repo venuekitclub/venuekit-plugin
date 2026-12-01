@@ -17,7 +17,7 @@ namespace SunsetShowdown;
 //  • inbox (albums without Discord)
 // Everything (cards, packs, rules) comes from venuekit.club – the plugin only draws it.
 // The plugin never sends chat messages by itself.
-public sealed class Plugin : IDalamudPlugin
+public sealed partial class Plugin : IDalamudPlugin
 {
 	private static readonly string[] Commands = { "/showdown", "/ssd" };
 
@@ -54,14 +54,16 @@ public sealed class Plugin : IDalamudPlugin
 		_api = new Api(_cfg.BaseUrl, _version);
 		_tex = new Textures(_cfg.BaseUrl, _version);
 		foreach (string cmd in Commands)
-			Services.CommandManager.AddHandler(cmd, new CommandInfo(OnCommand) { HelpMessage = "Open your Sunset Showdown album. /showdown CODE opens a booster pack.", ShowInHelp = cmd == "/showdown" });
+			Services.CommandManager.AddHandler(cmd, new CommandInfo(OnCommand) { HelpMessage = "Open your Sunset Showdown album. /showdown play → the card game · /showdown CODE opens a booster pack.", ShowInHelp = cmd == "/showdown" });
 		Services.PluginInterface.UiBuilder.Draw += Draw;
 		Services.PluginInterface.UiBuilder.OpenMainUi += Toggle;
 		Services.PluginInterface.UiBuilder.OpenConfigUi += Toggle;
+		GameStart();
 	}
 
 	public void Dispose()
 	{
+		GameStop();
 		Services.PluginInterface.UiBuilder.Draw -= Draw;
 		Services.PluginInterface.UiBuilder.OpenMainUi -= Toggle;
 		Services.PluginInterface.UiBuilder.OpenConfigUi -= Toggle;
@@ -86,6 +88,7 @@ public sealed class Plugin : IDalamudPlugin
 	private void OnCommand(string command, string args)
 	{
 		string a = args.Trim();
+		if (a.Equals("play", StringComparison.OrdinalIgnoreCase)) { _open = true; _tab = 2; if (Connected && _album == null) LoadAlbum(); return; }
 		if (a != "" && Regex.IsMatch(a, @"^[A-Za-z0-9-]{4,30}$") && Connected)
 		{
 			_open = true; _packCode = a.ToUpperInvariant(); _tab = 1;
@@ -113,7 +116,7 @@ public sealed class Plugin : IDalamudPlugin
 	{
 		_cfg.Key = ""; _cfg.Name = ""; _cfg.Char = "";
 		Save();
-		_album = null; _opened = null; _big = null;
+		_album = null; _opened = null; _big = null; _sd = null; _game = null; _gameId = ""; _pickFor = "";
 		_status = msg;
 	}
 
@@ -169,7 +172,7 @@ public sealed class Plugin : IDalamudPlugin
 		string key = _cfg.Key;
 		_cfg.Key = ""; _cfg.Name = ""; _cfg.Char = "";
 		Save();
-		_album = null; _opened = null; _big = null; _settings = false;
+		_album = null; _opened = null; _big = null; _settings = false; _sd = null; _game = null; _gameId = ""; _pickFor = "";
 		_ = Task.Run(async () => { try { await _api.Call("sdpUnlink", key); } catch { } });
 	}
 
@@ -203,11 +206,12 @@ public sealed class Plugin : IDalamudPlugin
 			{
 				if (Tab("Album", 0)) { DrawAlbum(); ImGui.EndTabItem(); }
 				if (Tab("Open a pack", 1)) { DrawPack(); ImGui.EndTabItem(); }
+				if (ShowdownOn && Tab("Showdown", 2)) { DrawShowdown(); ImGui.EndTabItem(); }
 				var inbox = _album?.Inbox;
 				if (inbox != null && inbox.Count > 0)
 				{
 					int unread = _inboxSeen ? 0 : inbox.Count(m => !m.Read);
-					if (Tab(unread > 0 ? $"Inbox ({unread})###inbox" : "Inbox###inbox", 2)) { DrawInbox(); ImGui.EndTabItem(); }
+					if (Tab(unread > 0 ? $"Inbox ({unread})###inbox" : "Inbox###inbox", 3)) { DrawInbox(); ImGui.EndTabItem(); }
 				}
 				ImGui.EndTabBar();
 			}

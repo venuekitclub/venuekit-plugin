@@ -36,7 +36,7 @@
     "Author": "Venuekit",
     "Name": "Sunset Showdown",
     "InternalName": "SunsetShowdown",
-    "AssemblyVersion": "0.2.1",
+    "AssemblyVersion": "0.2.2",
     "Description": "The trading cards of your FFXIV venues (venuekit.club) and the card game Sunset Showdown, right in the game.\n\nConnect the plugin with your album: on venuekit.club/cards make a connect code and enter it here (/showdown). Works with or without Discord.\n\n- Album: every venue you collect, all cards with pictures, rarities and finishes – click a card to see it big.\n- Booster packs: enter a code from a venue and open the pack in the game, card by card.\n- Sunset Showdown: right-click a player → \"Challenge to Sunset Showdown\", pick 3 cards, plan skills and switches, fight lane by lane with real /random rolls. Also against the computer, and against players in the browser.\n- Inbox: messages for albums without Discord.\n\nCards, packs and rules all come from venuekit.club – new cards and rule changes show up without a plugin update.\n\nCommands: /showdown (or /ssd) · /showdown play · /showdown CODE opens a pack right away.\n\nThe plugin never sends chat messages by itself: /random is only typed when you click \"Roll\". Other players' names never leave your PC.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/venuekitclub/venuekit-plugin",
@@ -56,12 +56,12 @@
     "LoadPriority": 0,
     "IconUrl": "https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/SunsetShowdown/images/icon.png",
     "Punchline": "Your Venuekit trading card album and Sunset Showdown – right in the game.",
-    "Changelog": "0.2.1\n- Sunset Showdown cards now look like on the website: picture over the whole card, element + archetype, ATK | HP, big name, skill box.\n\n0.2.0\n- Sunset Showdown in the game: challenge by right-click or target, pick 3 cards (or a deck), skills, switch, fight with /random, vs computer, vs browser players, rematch.\n\n0.1.0\n- First version: album, booster packs, inbox.",
+    "Changelog": "0.2.2\n- Full art cards: the skill shows on mouse-over in the big view too; archetype and gposer no longer cut off.\n\n0.2.1\n- Sunset Showdown cards now look like on the website: picture over the whole card, element + archetype, ATK | HP, big name, skill box.\n\n0.2.0\n- Sunset Showdown in the game: challenge by right-click or target, pick 3 cards (or a deck), skills, switch, fight with /random, vs computer, vs browser players, rematch.\n\n0.1.0\n- First version: album, booster packs, inbox.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/venuekitclub/venuekit-plugin/releases/download/sd-v0.2.1/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/venuekitclub/venuekit-plugin/releases/download/sd-v0.2.1/latest.zip",
-    "DownloadLinkTesting": "https://github.com/venuekitclub/venuekit-plugin/releases/download/sd-v0.2.1/latest.zip",
+    "DownloadLinkInstall": "https://github.com/venuekitclub/venuekit-plugin/releases/download/sd-v0.2.2/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/venuekitclub/venuekit-plugin/releases/download/sd-v0.2.2/latest.zip",
+    "DownloadLinkTesting": "https://github.com/venuekitclub/venuekit-plugin/releases/download/sd-v0.2.2/latest.zip",
     "IsTestingExclusive": false,
-    "LastUpdate": 1796192012
+    "LastUpdate": 1796192231
   }
 ]

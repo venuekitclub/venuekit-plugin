@@ -620,19 +620,26 @@ public sealed partial class Plugin
 		if (m == null || !m.Alive || _album == null || !_album.Skills.TryGetValue(m.Sk, out var sk)) return;
 		if (sk.Kind != "active" || g.Phase != "plan")
 		{
-			ImGui.TextColored(Muted, sk.Name + (sk.Kind == "active" ? "" : " (passive)"));
+			// passive / reactive skills work by themselves – nothing to click
+			ImGui.TextColored(Muted, sk.Name + (sk.Kind == "active" ? " (next round)" : sk.Kind == "reactive" ? " (works by itself)" : " (passive, works by itself)"));
 			if (ImGui.IsItemHovered()) ImGui.SetTooltip(sk.Text);
 			return;
 		}
 		if (g.Plan.TryGetValue(L, out int t))
 		{
-			string to = sk.Target == "self" ? "" : sk.Target == "amount" ? $" -> {t} HP to ATK" : sk.Target == "predict" ? (t == 1 ? " -> Loss" : " -> Win") : t >= 3 ? $" -> enemy lane {t - 2}" : $" -> lane {t + 1}";
-			if (ImGui.SmallButton("[x] " + sk.Name + to + "  (undo)##sk" + L)) Move("sdSkill", L, -1);
+			string to = sk.Target == "self" ? "" : sk.Target == "amount" ? $" -> {t} HP to ATK" : sk.Target == "predict" ? (t == 1 ? " -> Loss" : " -> Win")
+				: sk.Target == "enemy" ? $" -> enemy lane {t + 1}" : sk.Target == "any" && t >= 3 ? $" -> enemy lane {t - 2}" : $" -> your lane {t + 1}";
+			ImGui.TextColored(Good, "Planned: " + sk.Name + to);
+			if (ImGui.SmallButton("Undo##sk" + L)) Move("sdSkill", L, -1);
 			return;
 		}
 		if (_skPick != L)
 		{
-			if (ImGui.SmallButton(sk.Name + "##sk" + L))
+			ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.42f, 0.62f, 1f));
+			ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.55f, 0.8f, 1f));
+			bool use = ImGui.Button("Use skill: " + sk.Name + "##sk" + L);
+			ImGui.PopStyleColor(2);
+			if (use)
 			{
 				if (sk.Target == "self") Move("sdSkill", L, L);
 				else { _skPick = L; _amount = Math.Min(50, Math.Max(1, m.Hp - 1)); }
@@ -691,6 +698,8 @@ public sealed partial class Plugin
 		{
 			case "plan":
 				{
+					if (g.Mine.Any(f => f != null && f.Alive && _album != null && _album.Skills.TryGetValue(f.Sk, out var ks) && ks.Kind == "active"))
+						ImGui.TextColored(Ice, "Skills: press \"Use skill\" under a card (once per round), pick the target – then Fight!");
 					ImGui.TextUnformatted("Switch:");
 					int[][] pairs = { new[] { 0, 1 }, new[] { 0, 2 }, new[] { 1, 2 } };
 					foreach (var p in pairs)

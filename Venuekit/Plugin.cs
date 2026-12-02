@@ -1291,7 +1291,7 @@ public sealed class Plugin : IDalamudPlugin
 	{
 		Link? l = Active;
 		string why(string r) { Services.Chat.Print($"[Venuekit] {amount:N0} gil received – not counted: {r}"); return r; }
-		if (l == null) { why(_place == "" ? "you are not inside a house or apartment." : "this place is not saved as one of your venues (owner: /vk > Venue > 'Set this place as …')."); return; }
+		if (l == null) return;   // not at one of your venues: gil from anywhere else is none of Venuekit's business – no message
 		Info? i = L(l).info;
 		if (i == null) { why("Venuekit has not answered yet."); return; }
 		if (!Can("bar", l)) return;   // only staff who see the Bar tab count gil

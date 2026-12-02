@@ -6,6 +6,7 @@ using Dalamud.Game.Text.SeStringHandling.Payloads;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using System.Diagnostics;
@@ -358,6 +359,8 @@ public sealed class Plugin : IDalamudPlugin
 				if (d > now || now - d > 600 || _cfg.ShoutsDone.Contains(key) || _pending.Any(p => p.key == key)) continue;
 				_pending.Add(new Pending { key = key, text = s.text, due = d, venue = l.Venue });
 				if (_cfg.ShoutSound) PlaySound();
+				// echo – only you see it
+				Services.Chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = "[Venuekit] Time to shout" + (_cfg.Links.Count > 1 ? " (" + l.Venue + ")" : "") + ": " + s.text });
 			}
 		if (_cfg.ShoutsDone.Count > 300) _cfg.ShoutsDone.RemoveRange(0, _cfg.ShoutsDone.Count - 300);
 	}
@@ -365,6 +368,35 @@ public sealed class Plugin : IDalamudPlugin
 	private static void PlaySound()
 	{
 		try { UIGlobals.PlayChatSoundEffect(6); } catch (Exception e) { Services.Log.Warning("sound: " + e.Message); }
+	}
+
+	// "Shout now": posts the planned shout – only when you click the button. Only chat channels are allowed
+	// (/sh, /y, /s, /fc, /p …); a shout without a channel goes to the chat channel you have selected.
+	private static readonly string[] ShoutCmds = { "/sh", "/shout", "/y", "/yell", "/s", "/say", "/fc", "/freecompany", "/p", "/party" };
+	private static bool ShoutOk(string text)
+	{
+		string t = text.Trim();
+		if (t == "") return false;
+		if (!t.StartsWith("/")) return true;
+		string cmd = t.Split(' ', 2)[0].ToLowerInvariant();
+		return ShoutCmds.Contains(cmd) && t.Length > cmd.Length + 1;
+	}
+	private static unsafe void SendShout(string text)
+	{
+		string t = string.Join(" ", text.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)).Trim();
+		if (!ShoutOk(t)) { Services.Chat.Print("[Venuekit] This shout can not be sent by the plugin – please copy it."); return; }
+		while (System.Text.Encoding.UTF8.GetByteCount(t) > 500) t = t[..^1];
+		string msg = t;
+		Services.Framework.RunOnFrameworkThread(() =>
+		{
+			try
+			{
+				var u = Utf8String.FromString(msg);
+				UIModule.Instance()->ProcessChatBoxEntry(u);
+				u->Dtor(true);
+			}
+			catch (Exception e) { Services.Log.Warning("shout: " + e.Message); Services.Chat.Print("[Venuekit] The shout could not be sent – please copy it."); }
+		});
 	}
 
 	private void ShoutDone(Pending p)
@@ -918,12 +950,13 @@ public sealed class Plugin : IDalamudPlugin
 			ImGui.TextUnformatted(s.text);
 			ImGui.PopTextWrapPos();
 			ImGui.SameLine();
+			if (ShoutOk(s.text)) { if (ImGui.SmallButton("Shout now##shn" + n)) SendShout(s.text); ImGui.SameLine(); }
 			if (ImGui.SmallButton("Copy##sh" + n++)) Copy(s.text, "Shout");
 		}
 		ImGui.Spacing();
 		bool snd = _cfg.ShoutSound;
 		if (ImGui.Checkbox("Sound with the reminder", ref snd)) { _cfg.ShoutSound = snd; Save(); }
-		Wrapped(Muted, "Owners and heads plan the shouts on venuekit.club (Staff > Shouts). The plugin never sends them for you.");
+		Wrapped(Muted, "Owners and heads plan the shouts on venuekit.club (Staff > Shouts). At the time you get a sound and a line in your chat – \"Shout now\" posts it. The plugin never sends anything by itself.");
 	}
 
 	private void DrawShoutPopup()
@@ -939,12 +972,13 @@ public sealed class Plugin : IDalamudPlugin
 			ImGui.TextUnformatted(p.text);
 			ImGui.PopTextWrapPos();
 			ImGui.Spacing();
+			if (ShoutOk(p.text)) { if (ImGui.Button("Shout now")) { SendShout(p.text); ShoutDone(p); } ImGui.SameLine(); }
 			if (ImGui.Button("Copy text")) { Copy(p.text, "Shout"); ShoutDone(p); }
 			ImGui.SameLine();
 			if (ImGui.Button("Done")) ShoutDone(p);
 			ImGui.SameLine();
 			if (ImGui.Button("Remind me in 5 min")) _snoozeUntil = Now + 300;
-			ImGui.TextColored(Muted, "Copy, then Ctrl+V in the chat and Enter.");
+			ImGui.TextColored(Muted, p.text.TrimStart().StartsWith("/") ? "\"Shout now\" posts it right away." : "\"Shout now\" posts it in the chat channel you have selected.");
 		}
 		ImGui.End();
 		if (!keep) ShoutDone(p);

@@ -14,7 +14,7 @@ This repository has two plugins for [venuekit.club](https://venuekit.club):
   and sends **only the number** to Venuekit, never names. Names are kept on your PC only as salted hashes
   (to count every guest once) and are reset every night. Members of your venue are not counted.
 
-The plugin never sends chat messages for you.
+The plugins never send chat messages by themselves: a shout (Venuekit) or a /random (Sunset Showdown) is only posted when you click the button.
 
 ## Install
 1. In-game: `/xlsettings` → **Experimental** → **Custom Plugin Repositories**

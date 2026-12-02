@@ -79,6 +79,13 @@ internal static class SupDraw
 	{
 		if (sup == null) { ImGui.TextColored(fallback, name); return; }
 		Badge(sup.Tier, time);
+		Colored(name, sup, fallback, time);
+	}
+
+	// any text in the supporter's colour, no badge (binder names)
+	public static void Colored(string name, Sup? sup, Vector4 fallback, double time)
+	{
+		if (sup == null) { ImGui.TextColored(fallback, name); return; }
 		if (sup.Tier == "blaze" && sup.C1 != null) { Outlined(name, sup.C1.Value); return; }
 		if (sup.Tier != "nova") { ImGui.TextColored(fallback, name); return; }
 		// gradient that moves along the letters (shimmer)

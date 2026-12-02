@@ -53,9 +53,9 @@ internal static class CardArt
 		if (s.Length != 6 || !int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int v)) return null;
 		return new Vector4(((v >> 16) & 255) / 255f, ((v >> 8) & 255) / 255f, (v & 255) / 255f, 1f);
 	}
-	private static Vector4 A(Vector4 c, float a) => new(c.X, c.Y, c.Z, c.W * a);
-	private static uint U(Vector4 c) => ImGui.GetColorU32(c);
-	private static Vector4 Mix(Vector4 a, Vector4 b, float t) => a + (b - a) * t;
+	internal static Vector4 A(Vector4 c, float a) => new(c.X, c.Y, c.Z, c.W * a);
+	internal static uint U(Vector4 c) => ImGui.GetColorU32(c);
+	internal static Vector4 Mix(Vector4 a, Vector4 b, float t) => a + (b - a) * t;
 
 	private static Vector4 ThemeBg(string theme, Venue v) => theme switch
 	{
@@ -117,7 +117,7 @@ internal static class CardArt
 		if (lines.Count == maxLines) lines[^1] = Fit(lines[^1], size, maxW);
 		return lines;
 	}
-	private static void Text(ImDrawListPtr dl, Vector2 p, float size, Vector4 col, string s, bool shadow = false)
+	internal static void Text(ImDrawListPtr dl, Vector2 p, float size, Vector4 col, string s, bool shadow = false)
 	{
 		if (string.IsNullOrEmpty(s)) return;
 		if (shadow) dl.AddText(ImGui.GetFont(), size, p + new Vector2(1, 1), U(new Vector4(0, 0, 0, 0.75f * col.W)), s);
@@ -125,7 +125,7 @@ internal static class CardArt
 	}
 
 	// the picture: covers the box, then moved (x / y in % of the box) and zoomed (z in %) like on the website
-	private static void Picture(ImDrawListPtr dl, Textures tex, string src, CardPos pos, Vector2 a, Vector2 b, float rounding, ImDrawFlags corners, Vector2? clipA = null, Vector2? clipB = null, bool quiet = false)
+	internal static void Picture(ImDrawListPtr dl, Textures tex, string src, CardPos pos, Vector2 a, Vector2 b, float rounding, ImDrawFlags corners, Vector2? clipA = null, Vector2? clipB = null, bool quiet = false)
 	{
 		var t = tex.Get(src);
 		if (t == null)

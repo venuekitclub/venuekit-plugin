@@ -14,6 +14,7 @@ namespace SunsetShowdown;
 //  • connect with a one-time code from the album on venuekit.club/cards (with or without Discord)
 //  • album: every venue, every card with picture, rarity, finish – click for the big view
 //  • booster packs: enter a code, turn the cards one by one
+//  • binders: look through your binders, make and edit them, venue set binders
 //  • inbox (albums without Discord)
 // Everything (cards, packs, rules) comes from venuekit.club – the plugin only draws it.
 // The plugin never sends chat messages by itself.
@@ -116,7 +117,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	{
 		_cfg.Key = ""; _cfg.Name = ""; _cfg.Char = "";
 		Save();
-		_album = null; _opened = null; _big = null; _sd = null; _game = null; _gameId = ""; _pickFor = "";
+		_album = null; _opened = null; _big = null; _sd = null; _game = null; _gameId = ""; _pickFor = ""; _bd = null; _ed = null;
 		_status = msg;
 	}
 
@@ -172,7 +173,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		string key = _cfg.Key;
 		_cfg.Key = ""; _cfg.Name = ""; _cfg.Char = "";
 		Save();
-		_album = null; _opened = null; _big = null; _settings = false; _sd = null; _game = null; _gameId = ""; _pickFor = "";
+		_album = null; _opened = null; _big = null; _settings = false; _sd = null; _game = null; _gameId = ""; _pickFor = ""; _bd = null; _ed = null;
 		_ = Task.Run(async () => { try { await _api.Call("sdpUnlink", key); } catch { } });
 	}
 
@@ -207,6 +208,7 @@ public sealed partial class Plugin : IDalamudPlugin
 				if (Tab("Album", 0)) { DrawAlbum(); ImGui.EndTabItem(); }
 				if (Tab("Open a pack", 1)) { DrawPack(); ImGui.EndTabItem(); }
 				if (ShowdownOn && Tab("Showdown", 2)) { DrawShowdown(); ImGui.EndTabItem(); }
+				if (_album?.Binders == true && Tab("Binders", 4)) { DrawBinders(); ImGui.EndTabItem(); }
 				var inbox = _album?.Inbox;
 				if (inbox != null && inbox.Count > 0)
 				{

@@ -391,7 +391,8 @@ public sealed partial class Plugin : IDalamudPlugin
 		const float w = 300;
 		ImGui.Dummy(new Vector2(w + 8, w * CardArt.Ratio + 8));
 		Vector2 p = ImGui.GetItemRectMin() + new Vector2(4, 4);
-		CardArt.Draw(ImGui.GetWindowDrawList(), _tex, c, v, p, w, new CardArt.Opts { Stats = _cfg.ShowStats, Skills = _album?.Skills, Time = Time, Desc = true });
+		bool hov = ImGui.IsItemHovered();   // full art: the skill shows while the mouse is on the card (like on the website)
+		CardArt.Draw(ImGui.GetWindowDrawList(), _tex, c, v, p, w, new CardArt.Opts { Stats = _cfg.ShowStats, Skills = _album?.Skills, Time = Time, Desc = true, Hover = hov });
 		ImGui.SameLine();
 		ImGui.BeginGroup();
 		ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 250);

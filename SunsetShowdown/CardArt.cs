@@ -308,8 +308,8 @@ internal static class CardArt
 			float orb = w * 0.11f, es = w * 0.042f, ars = w * 0.036f;
 			string en = elName.ToUpperInvariant(), an = Archetypes.TryGetValue(sd.Arch, out var arn) ? arn : "";
 			float tw = Math.Max(TextW(en, es), an != "" ? TextW(an, ars) : 0);
-			float maxW = w * 0.52f;
-			Vector2 p0 = a + new Vector2(pad, pad), p1 = p0 + new Vector2(Math.Min(maxW, orb + w * 0.045f + tw), orb + w * 0.02f);
+			float maxW = w * 0.56f;
+			Vector2 p0 = a + new Vector2(pad, pad), p1 = p0 + new Vector2(Math.Min(maxW, orb + w * 0.075f + tw), orb + w * 0.02f);
 			dl.AddRectFilled(p0, p1, U(new Vector4(0.024f, 0.035f, 0.063f, 0.75f)), (p1.Y - p0.Y) / 2);
 			dl.AddRect(p0, p1, U(A(ec, 0.6f)), (p1.Y - p0.Y) / 2, ImDrawFlags.None, 1);
 			Vector2 oc = p0 + new Vector2(w * 0.01f + orb / 2, (p1.Y - p0.Y) / 2);
@@ -351,7 +351,7 @@ internal static class CardArt
 		}
 		// ---- bottom part (from the foot upwards): foot, skill box, name + title
 		float fs = w * 0.05f, footH = fs * 1.6f + (c.Gposer != "" ? fs * 1.1f : 0);
-		float yb = b.Y - footH - w * 0.02f;
+		float yb = b.Y - footH - w * 0.055f;
 		SkillInfo? sk = null;
 		if (o.Skills != null && sd.Sk != "") o.Skills.TryGetValue(sd.Sk, out sk);
 		bool showSk = sk != null && (!fa || o.Hover) && w >= 110;
@@ -395,7 +395,7 @@ internal static class CardArt
 		}
 		// ---- foot
 		{
-			float y = b.Y - footH - w * 0.005f;
+			float y = b.Y - footH - w * 0.04f;
 			string no = RarityName(c.Rarity).ToUpperInvariant() + (c.Rarity == "secret" || c.Signed ? "" : " · #" + (c.Number > 0 ? c.Number.ToString() : "?") + (c.Total > 0 ? "/" + c.Total : ""));
 			float nw = TextW(no, fs);
 			Text(dl, new Vector2(b.X - pad - nw, y + fs * 0.3f), fs, rc, no, true);

@@ -299,10 +299,19 @@ public sealed partial class Plugin
 		try
 		{
 			if (!Connected || m.LogKind != XivChatType.RandomNumber) return;
-			if (!Plugin.ParseRoll(m.Message.TextValue, out int roll, out int max)) return;
+			bool parsed = Plugin.ParseRoll(m.Message.TextValue, out int roll, out int max);
 			var pp = m.Message.Payloads.OfType<PlayerPayload>().FirstOrDefault();
 			string name = pp?.PlayerName ?? "", world = pp?.World.ValueNullable?.Name.ExtractText() ?? "";
 			bool own = pp == null || (name == _myName && world == _myWorld);
+			// during my running match: other players' rolls disappear from my chat – only the ones that can be my opponent's stay
+			var gm = _game;
+			if (!own && _cfg.HideOtherRolls && _gameId != "" && gm != null && gm.Status == "play")
+			{
+				var ol = gm.Lane >= 0 ? gm.TheirsAt(gm.Lane) : null;
+				bool maybeOpp = parsed && gm.Mode != "ai" && ol != null && ol.Alive && ol.AtkNow == max;
+				if (!maybeOpp) { m.PreventOriginal(); return; }
+			}
+			if (!parsed) return;
 			object item;
 			if (own)
 			{

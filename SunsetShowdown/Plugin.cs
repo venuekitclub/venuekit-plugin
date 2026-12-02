@@ -288,6 +288,11 @@ public sealed partial class Plugin : IDalamudPlugin
 		ImGui.SetNextItemWidth(200);
 		if (ImGui.SliderFloat("Card size", ref _cfg.CardWidth, 90, 200, "%.0f")) Save();
 		if (_album?.Showdown == true && ImGui.Checkbox("Show Sunset Showdown values on the cards", ref _cfg.ShowStats)) Save();
+		if (_album?.Showdown == true)
+		{
+			if (ImGui.Checkbox("During my match: hide other players' /random rolls in my chat", ref _cfg.HideOtherRolls)) Save();
+			if (ImGui.IsItemHovered()) ImGui.SetTooltip("Only on your screen – your rolls and your opponent's rolls always show. Everyone else still sees all rolls.");
+		}
 		if (ImGui.SmallButton("Open my album on venuekit.club")) OpenUrl(_cfg.BaseUrl + "/cards");
 		ImGui.SameLine();
 		if (ImGui.SmallButton("Disconnect this plugin")) Unlink();

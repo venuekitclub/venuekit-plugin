@@ -9,7 +9,7 @@
 		<ProduceReferenceAssembly>false</ProduceReferenceAssembly>
 		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
 		<LangVersion>latestmajor</LangVersion>
-		<Version>0.2.4.0</Version>
+		<Version>0.3.0.0</Version>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 		<AssemblyName>SunsetShowdown</AssemblyName>
 		<RootNamespace>SunsetShowdown</RootNamespace>

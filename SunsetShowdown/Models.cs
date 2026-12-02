@@ -103,6 +103,7 @@ internal sealed class Album
 {
 	public string Name = "", CharName = "", CharWorld = "", Did = "";
 	public bool NoDiscord, Showdown;
+	public Sup? Sup;
 	public List<Venue> Venues = new();
 	public List<InboxMsg> Inbox = new();
 	public Dictionary<string, SkillInfo> Skills = new();
@@ -110,6 +111,7 @@ internal sealed class Album
 	public static Album Parse(JsonElement r)
 	{
 		var a = new Album { Name = J.Str(r, "name"), Did = J.Str(r, "did"), NoDiscord = J.Bool(r, "noDiscord"), Showdown = J.Bool(r, "showdown") };
+		a.Sup = Sup.Parse(r, "sup");
 		if (r.TryGetProperty("char", out var ch) && ch.ValueKind == JsonValueKind.Object) { a.CharName = J.Str(ch, "name"); a.CharWorld = J.Str(ch, "world"); }
 		if (r.TryGetProperty("venues", out var vs) && vs.ValueKind == JsonValueKind.Array)
 			foreach (var v in vs.EnumerateArray()) a.Venues.Add(Venue.Parse(v));

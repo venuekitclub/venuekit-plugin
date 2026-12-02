@@ -263,7 +263,8 @@ public sealed partial class Plugin : IDalamudPlugin
 		ImGui.TextColored(Fire, "Sunset Showdown");
 		ImGui.SameLine();
 		string who = _cfg.Name + (a != null && a.CharName != "" ? "  ·  " + a.CharName + " @ " + a.CharWorld : _cfg.Char != "" ? "  ·  " + _cfg.Char : "");
-		ImGui.TextColored(Muted, who);
+		if (a?.Sup != null) { SupDraw.Name(_cfg.Name, a.Sup, Muted, Time); ImGui.SameLine(); ImGui.TextColored(Muted, who.Substring(Math.Min(who.Length, _cfg.Name.Length))); }
+		else ImGui.TextColored(Muted, who);
 		if (a != null)
 		{
 			int cards = a.Venues.Sum(v => v.Have), coll = a.Venues.Count;

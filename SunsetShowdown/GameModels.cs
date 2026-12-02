@@ -64,6 +64,7 @@ internal sealed class Game
 	public string FieldName = "", FieldText = "", OppFieldName = "", OppFieldText = "";
 	public bool Ai, Picked, OppPicked, Ready, OppReady, Waiting, OppGame, OldRules;
 	public int V, Round, Lane = -1, Max, ReactLeft;
+	public Sup? MeSup, OppSup;
 	public int? RollMe, RollOpp, EffMe, EffOpp;
 	public int[]? Sw, OppSw;
 	public Dictionary<int, int> Plan = new();
@@ -81,8 +82,8 @@ internal sealed class Game
 			V = J.Int(r, "v"), Round = J.Int(r, "round"), Max = J.Int(r, "max"), ReactLeft = J.Int(r, "reactLeft"),
 		};
 		if (r.TryGetProperty("lane", out var ln) && ln.ValueKind == JsonValueKind.Number) g.Lane = ln.GetInt32();
-		if (r.TryGetProperty("me", out var me)) g.MeName = J.Str(me, "name");
-		if (r.TryGetProperty("opp", out var op)) g.OppName = J.Str(op, "name");
+		if (r.TryGetProperty("me", out var me)) { g.MeName = J.Str(me, "name"); g.MeSup = Sup.Parse(me, "sup"); }
+		if (r.TryGetProperty("opp", out var op)) { g.OppName = J.Str(op, "name"); g.OppSup = Sup.Parse(op, "sup"); }
 		if (r.TryGetProperty("field", out var fi) && fi.ValueKind == JsonValueKind.Object) { g.FieldName = J.Str(fi, "name"); g.FieldText = J.Str(fi, "text"); }
 		if (r.TryGetProperty("oppField", out var of) && of.ValueKind == JsonValueKind.Object) { g.OppFieldName = J.Str(of, "name"); g.OppFieldText = J.Str(of, "text"); }
 		g.Sw = Pair(r, "sw"); g.OppSw = Pair(r, "oppSw");

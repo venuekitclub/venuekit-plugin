@@ -522,7 +522,10 @@ public sealed partial class Plugin
 		var res = g.Lane >= 0 ? g.Cur : g.Last;
 		var dl = ImGui.GetWindowDrawList();
 		float x0 = ImGui.GetCursorPosX();
-		ImGui.TextColored(Muted, "Opponent: " + g.OppName + (g.OppReady && g.Phase == "wait-plan" ? "  (ready)" : ""));
+		ImGui.TextColored(Muted, "Opponent:");
+		ImGui.SameLine();
+		SupDraw.Name(g.OppName, g.OppSup, new Vector4(0.9f, 0.9f, 0.92f, 1), Time);
+		if (g.OppReady && g.Phase == "wait-plan") { ImGui.SameLine(); ImGui.TextColored(Good, "(ready)"); }
 		float top = ImGui.GetCursorPosY();
 		float maxY = top;
 		for (int L = 0; L < 3; L++)
@@ -558,7 +561,9 @@ public sealed partial class Plugin
 			maxY = Math.Max(maxY, ImGui.GetItemRectMax().Y - ImGui.GetWindowPos().Y + ImGui.GetScrollY());
 		}
 		ImGui.SetCursorPos(new Vector2(x0, maxY + 6));
-		ImGui.TextColored(Muted, "You: " + g.MeName);
+		ImGui.TextColored(Muted, "You:");
+		ImGui.SameLine();
+		SupDraw.Name(g.MeName, g.MeSup, new Vector4(0.9f, 0.9f, 0.92f, 1), Time);
 		// what happened at the start / end of the round
 		foreach (var fx in res.Where(x => x.T == "fx")) ImGui.TextColored(fx.S == "A" ? Ice : Muted, fx.Text);
 		foreach (var sw in res.Where(x => x.T == "switch" || x.T == "merge")) ImGui.TextColored(Muted, sw.T == "merge" ? "No lane could fight any more – the cards closed up." : SwitchText(sw, g));
@@ -677,6 +682,7 @@ public sealed partial class Plugin
 		if (g.Status == "done")
 		{
 			ImGui.TextColored(g.Winner == "me" ? Good : Fire, g.Winner == "me" ? "You won!" : "You lost.");
+			if (g.Winner == "me" && g.MeSup?.Tier == "nova") Sparks(ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
 			if (g.GaveUp != "") { ImGui.SameLine(); ImGui.TextColored(Muted, g.GaveUp == "me" ? "(you gave up)" : "(they gave up)"); }
 			if (ImGui.Button("Back to the list")) { _gameId = ""; _game = null; _sd = null; }
 			return;
@@ -716,6 +722,26 @@ public sealed partial class Plugin
 				}
 				else ImGui.TextColored(Muted, $"Lane {g.Lane + 1}: waiting for {g.OppName} to roll...");
 				break;
+		}
+	}
+
+	// Nova supporters: sparks around "You won!" (a few seconds after the end)
+	private double _winAt;
+	private string _winId = "";
+	private void Sparks(Vector2 a, Vector2 b)
+	{
+		if (_winId != _gameId) { _winId = _gameId; _winAt = Time; }
+		float t = (float)(Time - _winAt);
+		if (t > 2.5f) return;
+		var dl = ImGui.GetForegroundDrawList();
+		Vector2 c = (a + b) / 2;
+		Vector4[] cols = { new(0.5f, 0.86f, 1f, 1), new(0.79f, 0.61f, 1f, 1), new(1f, 0.54f, 0.3f, 1), new(1, 1, 1, 1) };
+		for (int i = 0; i < 24; i++)
+		{
+			double ang = i / 24.0 * Math.PI * 2;
+			float d = 20 + t * (90 + (i % 5) * 18), al = Math.Max(0, 1 - t / 2.5f);
+			var col = cols[i % 4]; col.W = al;
+			dl.AddCircleFilled(c + new Vector2((float)Math.Cos(ang), (float)Math.Sin(ang) * 0.6f) * d, 3.5f * al + 1, ImGui.GetColorU32(col));
 		}
 	}
 

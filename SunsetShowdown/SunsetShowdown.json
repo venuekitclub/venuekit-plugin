@@ -14,5 +14,5 @@
         "collection",
         "social"
     ],
-    "Changelog": "0.2.2\n- Full art cards: the skill shows on mouse-over in the big view too; archetype and gposer no longer cut off.\n\n0.2.1\n- Sunset Showdown cards now look like on the website: picture over the whole card, element + archetype, ATK | HP, big name, skill box.\n\n0.2.0\n- Sunset Showdown in the game: challenge by right-click or target, pick 3 cards (or a deck), skills, switch, fight with /random, vs computer, vs browser players, rematch.\n\n0.1.0\n- First version: album, booster packs, inbox."
+    "Changelog": "0.2.3\n- Wiggle cards: move the mouse over the card – left = picture 1, right = picture 2 (they also flip by themselves now and then). Pop-out cards show their cut-out picture.\n\n0.2.2\n- Full art cards: the skill shows on mouse-over in the big view too; archetype and gposer no longer cut off.\n\n0.2.1\n- Sunset Showdown cards now look like on the website: picture over the whole card, element + archetype, ATK | HP, big name, skill box.\n\n0.2.0\n- Sunset Showdown in the game: challenge by right-click or target, pick 3 cards (or a deck), skills, switch, fight with /random, vs computer, vs browser players, rematch.\n\n0.1.0\n- First version: album, booster packs, inbox."
 }

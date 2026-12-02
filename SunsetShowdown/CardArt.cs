@@ -125,11 +125,12 @@ internal static class CardArt
 	}
 
 	// the picture: covers the box, then moved (x / y in % of the box) and zoomed (z in %) like on the website
-	private static void Picture(ImDrawListPtr dl, Textures tex, string src, CardPos pos, Vector2 a, Vector2 b, float rounding, ImDrawFlags corners)
+	private static void Picture(ImDrawListPtr dl, Textures tex, string src, CardPos pos, Vector2 a, Vector2 b, float rounding, ImDrawFlags corners, Vector2? clipA = null, Vector2? clipB = null, bool quiet = false)
 	{
 		var t = tex.Get(src);
 		if (t == null)
 		{
+			if (quiet) return;
 			Vector2 c = (a + b) / 2;
 			Text(dl, c - new Vector2(TextW(tex.Failed(src) ? "x" : "...", 14) / 2, 7), 14, Muted, tex.Failed(src) ? "x" : "...");
 			return;
@@ -139,12 +140,46 @@ internal static class CardArt
 		Vector2 size = new(iw * s, ih * s);
 		Vector2 center = (a + b) / 2 + new Vector2(pos.X / 100f * bw, pos.Y / 100f * bh);
 		Vector2 r0 = center - size / 2, r1 = center + size / 2;
-		// only the part inside the box – as UVs, so the corners can stay rounded
-		Vector2 q0 = Vector2.Max(r0, a), q1 = Vector2.Min(r1, b);
+		// only the part inside the box (or the clip box) – as UVs, so the corners can stay rounded
+		Vector2 ca = clipA ?? a, cb = clipB ?? b;
+		Vector2 q0 = Vector2.Max(r0, ca), q1 = Vector2.Min(r1, cb);
 		if (q1.X <= q0.X || q1.Y <= q0.Y) return;
 		Vector2 uv0 = (q0 - r0) / size, uv1 = (q1 - r0) / size;
 		bool full = q0 == a && q1 == b;
 		dl.AddImageRounded(t.Handle, q0, q1, uv0, uv1, U(new Vector4(1, 1, 1, 1)), full ? rounding : 0, full ? corners : ImDrawFlags.None);
+	}
+
+	// how far a wiggle card shows its 2nd picture (0 → 1): follows the mouse over the card (left = picture 1,
+	// right = picture 2), otherwise it flips by itself now and then – like on the website
+	public static float Wiggle(Card c, Vector2 a, float w, Opts o)
+	{
+		if (o.Hover)
+		{
+			float px = (ImGui.GetMousePos().X - a.X) / Math.Max(1, w);
+			return Math.Clamp((px - 0.3f) / 0.4f, 0, 1);
+		}
+		double t = ((o.Time + (c.Number * 1.7) % 6) % 8) / 8;
+		return (float)(t < 0.38 ? 0 : t < 0.5 ? (t - 0.38) / 0.12 : t < 0.88 ? 1 : 1 - (t - 0.88) / 0.12);
+	}
+
+	// the card picture with its extras: wiggle (2nd picture through fine stripes) or pop-out (cut-out picture over the frame)
+	private static void Art(ImDrawListPtr dl, Textures tex, Card c, CardPos pos, Vector2 a, Vector2 b, float rounding, ImDrawFlags corners, Vector2 cardA, Vector2 cardB, float w, Opts o)
+	{
+		Picture(dl, tex, c.Image, pos, a, b, rounding, corners);
+		if (c.Image2 == "") return;
+		if (c.Pop)
+		{
+			// same position + zoom as the picture, but only cut off at the card edge
+			Picture(dl, tex, c.Image2, pos, a, b, 0, ImDrawFlags.None, cardA, cardB, true);
+			return;
+		}
+		float k = Wiggle(c, cardA, w, o);
+		if (k <= 0.02f) return;
+		var p2 = c.Pos2 ?? pos;
+		if (k >= 0.98f) { Picture(dl, tex, c.Image2, p2, a, b, rounding, corners, null, null, true); return; }
+		float per = Math.Max(4f, w / 70f), vis = per * k;
+		for (float x = a.X; x < b.X; x += per)
+			Picture(dl, tex, c.Image2, p2, a, b, 0, ImDrawFlags.None, new Vector2(x, a.Y), new Vector2(Math.Min(b.X, x + vis), b.Y), true);
 	}
 
 	public sealed class Opts
@@ -188,7 +223,7 @@ internal static class CardArt
 		float nameS = w * 0.095f, footS = w * 0.058f, footH = footS * 1.9f;
 		if (c.Full)
 		{
-			Picture(dl, tex, c.Image, c.Pos, a, b, r, ImDrawFlags.RoundCornersAll);
+			Art(dl, tex, c, c.Pos, a, b, r, ImDrawFlags.RoundCornersAll, a, b, w, o);
 			// dark fades at the top and bottom so the texts stay readable
 			dl.AddRectFilledMultiColor(a, new Vector2(b.X, a.Y + h * 0.2f), U(new(0, 0, 0, 0.7f)), U(new(0, 0, 0, 0.7f)), U(new(0, 0, 0, 0)), U(new(0, 0, 0, 0)));
 			dl.AddRectFilledMultiColor(new Vector2(a.X, b.Y - h * 0.22f), b, U(new(0, 0, 0, 0)), U(new(0, 0, 0, 0)), U(new(0, 0, 0, 0.8f)), U(new(0, 0, 0, 0.8f)));
@@ -205,7 +240,7 @@ internal static class CardArt
 		{
 			Vector2 aa = new(a.X + pad, artTop), ab = new(b.X - pad, artBot);
 			dl.AddRectFilled(aa, ab, U(new Vector4(0, 0, 0, 0.35f)), w * 0.03f);
-			Picture(dl, tex, c.Image, c.Pos, aa, ab, w * 0.03f, ImDrawFlags.RoundCornersAll);
+			Art(dl, tex, c, c.Pos, aa, ab, w * 0.03f, ImDrawFlags.RoundCornersAll, a, b, w, o);
 			dl.AddRect(aa, ab, U(A(rc, 0.7f)), w * 0.03f, ImDrawFlags.None, Math.Max(1f, w * 0.01f));
 			// description
 			if (o.Desc && w >= 120 && c.Desc != "")
@@ -289,14 +324,14 @@ internal static class CardArt
 		var pos = c.SdPos ?? c.Pos;
 		if (fa)
 		{
-			Picture(dl, tex, c.Image, pos, a, b, r, ImDrawFlags.RoundCornersAll);
+			Art(dl, tex, c, pos, a, b, r, ImDrawFlags.RoundCornersAll, a, b, w, o);
 			Fade(dl, a, b, 0f, 0.18f, A(bgc, 0.65f), A(bgc, 0f));
 			Fade(dl, a, b, 0.6f, 1f, A(bgc, 0f), A(bgc, 0.8f));
 		}
 		else
 		{
 			Vector2 ab = new(b.X, a.Y + h * 0.66f);
-			Picture(dl, tex, c.Image, pos, a, ab, r, ImDrawFlags.RoundCornersTop);
+			Art(dl, tex, c, pos, a, ab, r, ImDrawFlags.RoundCornersTop, a, b, w, o);
 			Fade(dl, a, b, 0f, 0.66f * 0.28f, A(bgc, 0.7f), A(bgc, 0f));
 			// the picture fades into the card below
 			Vector4 under = ThemeBg(c.Theme, v) * new Vector4(0.6f, 0.6f, 0.6f, 1f) + new Vector4(0, 0, 0, 0.4f);

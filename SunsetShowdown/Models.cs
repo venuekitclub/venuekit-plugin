@@ -11,6 +11,9 @@ internal sealed class Card
 {
 	public string Id = "", Name = "", Desc = "", Image = "", Rarity = "common", Finish = "normal", Theme = "dark", Gposer = "", SignedBy = "";
 	public CardPos Pos = new();
+	public string Image2 = "";        // 2nd picture: wiggle card, or pop-out (Pop)
+	public bool Pop;
+	public CardPos? Pos2;
 	public CardPos? SdPos;           // own picture position for the Sunset Showdown view (null = use Pos)
 	public string SdTitle = "";
 	public bool Full, Locked, SoldOut, Signed, IsNew;
@@ -40,6 +43,8 @@ internal sealed class Card
 			if (q.X != 0 || q.Y != 0 || q.Z != 100) x.SdPos = q;
 		}
 		x.SdTitle = J.Str(c, "sdTitle");
+		x.Image2 = J.Str(c, "image2"); x.Pop = J.Bool(c, "pop");
+		if (c.TryGetProperty("pos2", out var p2) && p2.ValueKind == JsonValueKind.Object) x.Pos2 = new CardPos { X = J.Num(p2, "x"), Y = J.Num(p2, "y"), Z = J.Num(p2, "z", 100) };
 		if (c.TryGetProperty("serials", out var s) && s.ValueKind == JsonValueKind.Array)
 			foreach (var n in s.EnumerateArray()) if (n.ValueKind == JsonValueKind.Number) x.Serials.Add(n.GetInt32());
 		if (c.TryGetProperty("packs", out var pk) && pk.ValueKind == JsonValueKind.Array)

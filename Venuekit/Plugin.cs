@@ -249,8 +249,8 @@ public sealed class Plugin : IDalamudPlugin
 		Info info = x.info!;
 		bool open = info.night != null && Now >= info.night.start - 1800 && Now <= info.night.end + 3600;
 		ScanPlayers(act, x, info, open);
-		if (open && _cfg.CountGuests && !_busy && now >= _nextNow && _present >= 0) { _nextNow = now.AddSeconds(SendEverySec); SendNow(act, info.night!.night, _present); }
-		if (open && _cfg.CountGuests && !_busy && now >= _nextSend && x.seen.Count != act.Sent && x.seen.Count > 0)
+		if (open && !_busy && now >= _nextNow && _present >= 0) { _nextNow = now.AddSeconds(SendEverySec); SendNow(act, info.night!.night, _present); }
+		if (open && !_busy && now >= _nextSend && x.seen.Count != act.Sent && x.seen.Count > 0)
 		{ _nextSend = now.AddSeconds(SendEverySec); SendCount(act, info.night!.night, x.seen.Count); }
 	}
 
@@ -280,7 +280,7 @@ public sealed class Plugin : IDalamudPlugin
 			if (name == "" || IsStaff(x, name)) continue;
 			string world = pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
 			present++;
-			if (open && _cfg.CountGuests) lock (x.seen) x.seen.Add(Sha(_cfg.Salt + "|" + l.Slug + "|" + night + "|" + name + "@" + pc.HomeWorld.RowId));
+			if (open) lock (x.seen) x.seen.Add(Sha(_cfg.Salt + "|" + l.Slug + "|" + night + "|" + name + "@" + pc.HomeWorld.RowId));
 
 			if (open && world != "" && info.chars.Count > 0)
 			{
@@ -741,7 +741,7 @@ public sealed class Plugin : IDalamudPlugin
 
 	// ---------- payouts (owner / managers / heads – same as Payroll → Payouts on the website) ----------
 	private bool CanPay() { Link? v = Viewed; return v != null && L(v).info?.canPay == true; }
-	private sealed class PayLine { public string person = "", name = "", ign = "", area = ""; public double nights, hours, total, open, carry, paidAmount; public bool paid, canUndo; }
+	private sealed class PayLine { public string person = "", name = "", ign = "", area = ""; public double nights, hours, total, open, carry, paidAmount, takings, kept; public bool paid, canUndo; }
 	private sealed class PayWeek { public string week = "", label = "", prev = "", next = "", currency = ""; public List<PayLine> lines = new(); }
 	private PayWeek? _pay;
 	private string _paySlug = "", _payWeek = "";
@@ -754,7 +754,7 @@ public sealed class Plugin : IDalamudPlugin
 			{
 				double N(string k) => x.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
 				w.lines.Add(new PayLine { person = Str(x, "person"), name = Str(x, "name"), ign = Str(x, "ign"), area = Str(x, "area"), nights = N("nights"), hours = N("hours"),
-					total = N("total"), open = N("open"), carry = N("carry"), paidAmount = N("paidAmount"), paid = Bool(x, "paid"), canUndo = Bool(x, "canUndo") });
+					total = N("total"), open = N("open"), carry = N("carry"), paidAmount = N("paidAmount"), takings = N("takings"), kept = N("kept"), paid = Bool(x, "paid"), canUndo = Bool(x, "canUndo") });
 			}
 		return w;
 	}
@@ -797,8 +797,10 @@ public sealed class Plugin : IDalamudPlugin
 		if (ImGui.SmallButton("Refresh##pr")) LoadPay(l, p.week);
 		if (_busy) ImGui.EndDisabled();
 		if (p.lines.Count == 0) { ImGui.TextColored(Muted, "No payouts this week."); return; }
-		double open = p.lines.Sum(x => x.open);
-		ImGui.TextColored(open > 0 ? Fire : Good, open > 0 ? $"Still to pay: {Gil(open, p.currency)}" : "Everything is paid.");
+		double open = p.lines.Where(x => x.open > 0).Sum(x => x.open), owed = -p.lines.Where(x => x.open < 0).Sum(x => x.open);
+		bool anyOpen = p.lines.Any(x => !x.paid && (x.open != 0 || x.kept != 0));
+		string sum = (open > 0 ? $"Still to pay: {Gil(open, p.currency)}" : "") + (open > 0 && owed > 0 ? " · " : "") + (owed > 0 ? $"to receive: {Gil(owed, p.currency)}" : "");
+		ImGui.TextColored(anyOpen ? Fire : Good, anyOpen ? (sum != "" ? sum : "Kept takings to settle") : "Everything is paid.");
 		string area = null!;
 		int n = 0;
 		foreach (var x in p.lines)
@@ -808,14 +810,23 @@ public sealed class Plugin : IDalamudPlugin
 			ImGui.SameLine();
 			ImGui.TextColored(Muted, x.hours > 0 ? $"{x.hours:0.#} h" : x.nights > 0 ? $"{x.nights:0} nights" : "");
 			ImGui.SameLine();
-			if (x.open > 0) ImGui.TextColored(Fire, Gil(x.open, p.currency) + (x.carry > 0 ? $" (incl. {Gil(x.carry, p.currency)} from earlier)" : ""));
+			bool kept = x.kept != 0 && !x.paid;    // "staff keep their takings": pay minus what they took in
+			if (kept)
+			{
+				ImGui.TextColored(Muted, $"earned {Gil(x.open + x.kept, p.currency)} - kept {Gil(x.kept, p.currency)} =");
+				ImGui.SameLine();
+				if (x.open > 0) ImGui.TextColored(Fire, "pay " + Gil(x.open, p.currency));
+				else if (x.open < 0) ImGui.TextColored(Fire, "gives you " + Gil(-x.open, p.currency));
+				else ImGui.TextColored(Good, "even");
+			}
+			else if (x.open > 0) ImGui.TextColored(Fire, Gil(x.open, p.currency) + (x.carry > 0 ? $" (incl. {Gil(x.carry, p.currency)} from earlier)" : ""));
 			else ImGui.TextColored(Good, x.paid ? $"paid {Gil(x.paidAmount, p.currency)}" : Gil(x.total, p.currency));
 			ImGui.SameLine();
 			if (_busy) ImGui.BeginDisabled();
-			if (x.open > 0 && ImGui.SmallButton("Mark paid##mp" + n)) MarkPaid(l, x, true);
-			else if (x.open <= 0 && x.canUndo && ImGui.SmallButton("Undo##mu" + n)) MarkPaid(l, x, false);
+			if ((x.open > 0 || kept) && ImGui.SmallButton((x.open > 0 ? "Mark paid" : x.open < 0 ? "Mark received" : "Mark settled") + "##mp" + n)) MarkPaid(l, x, true);
+			else if (x.open <= 0 && !kept && x.canUndo && ImGui.SmallButton("Undo##mu" + n)) MarkPaid(l, x, false);
 			if (_busy) ImGui.EndDisabled();
-			if (x.ign != "" && x.open > 0)
+			if (x.ign != "" && x.open != 0 && !x.paid)
 			{
 				var pc = Services.ObjectTable.FirstOrDefault(o => o is IPlayerCharacter c && c.Name.TextValue.Equals(x.ign, StringComparison.OrdinalIgnoreCase));
 				if (pc != null) { ImGui.SameLine(); if (ImGui.SmallButton("Target##pt" + n)) Services.TargetManager.Target = pc; }
@@ -824,7 +835,7 @@ public sealed class Plugin : IDalamudPlugin
 			n++;
 		}
 		ImGui.Spacing();
-		Wrapped(Muted, "Same payouts as on venuekit.club (Payroll > Payouts). “Target” selects the staff member if they are nearby – trade the gil yourself, then press “Mark paid”.");
+		Wrapped(Muted, "Same payouts as on venuekit.club (Payroll > Payouts). “Target” selects the staff member if they are nearby – trade the gil yourself, then press “Mark paid” (or “Mark received” when they give the venue the rest of their takings).");
 	}
 
 	// tabs the owner allows for my areas (venue you are in, otherwise the one picked above)
@@ -911,12 +922,9 @@ public sealed class Plugin : IDalamudPlugin
 			else if (i.live != null) ImGui.TextColored(Good, $"Right now at the venue: {i.live} guests");
 			ImGui.Text($"Guests you have seen tonight: {mine}");
 			if (i.count != null) { ImGui.SameLine(); ImGui.TextColored(Muted, $"· on Venuekit: {i.count}" + (i.countByPlugin ? "" : " (typed in)")); }
-			bool counting = _cfg.CountGuests && here;
-			ImGui.TextColored(counting ? Good : Muted, counting ? "Counting..." : _cfg.CountGuests ? "Counts while you are at the venue." : "Paused.");
+			ImGui.TextColored(here ? Good : Muted, here ? "Counting..." : "Counts while you are at the venue.");
 		}
-		bool cg = _cfg.CountGuests;
-		if (ImGui.Checkbox("Count guests automatically", ref cg)) { _cfg.CountGuests = cg; Save(); }
-		Wrapped(Muted, "Only the number is sent – never names. Only the saved location of a venue counts, members of the venue are not counted.");
+		Wrapped(Muted, "Every staff member's plugin helps counting. Only the number is sent – never names. Only the saved location of a venue counts, members of the venue are not counted.");
 
 		if (i.stampsOn || i.chars.Count > 0)
 		{

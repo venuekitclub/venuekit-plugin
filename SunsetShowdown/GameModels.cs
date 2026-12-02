@@ -60,7 +60,7 @@ internal sealed class Ev
 
 internal sealed class Game
 {
-	public string Id = "", Mode = "", Status = "", Phase = "", MeName = "", OppName = "", Winner = "", GaveUp = "", Moon = "";
+	public string Id = "", Mode = "", Status = "", Phase = "", MeName = "", OppName = "", Winner = "", GaveUp = "", Declined = "", Moon = "";
 	public string FieldName = "", FieldText = "", OppFieldName = "", OppFieldText = "";
 	public bool Ai, Picked, OppPicked, Ready, OppReady, Waiting, OppGame, OldRules;
 	public int V, Round, Lane = -1, Max, ReactLeft;
@@ -76,7 +76,7 @@ internal sealed class Game
 		var g = new Game
 		{
 			Id = J.Str(r, "id"), Mode = J.Str(r, "mode"), Status = J.Str(r, "status"), Phase = J.Str(r, "phase"),
-			Winner = J.Str(r, "winner"), GaveUp = J.Str(r, "gaveUp"), Moon = J.Str(r, "moon"),
+			Winner = J.Str(r, "winner"), GaveUp = J.Str(r, "gaveUp"), Declined = J.Str(r, "declined"), Moon = J.Str(r, "moon"),
 			Ai = J.Bool(r, "ai"), Picked = J.Bool(r, "picked"), OppPicked = J.Bool(r, "oppPicked"), Ready = J.Bool(r, "ready"), OppReady = J.Bool(r, "oppReady"),
 			Waiting = J.Bool(r, "waiting"), OppGame = J.Bool(r, "oppGame"), OldRules = J.Bool(r, "oldRules"),
 			V = J.Int(r, "v"), Round = J.Int(r, "round"), Max = J.Int(r, "max"), ReactLeft = J.Int(r, "reactLeft"),
@@ -110,7 +110,7 @@ internal sealed class Game
 	public Fighter? TheirsAt(int L) => L >= 0 && L < Theirs.Count ? Theirs[L] : null;
 }
 
-internal sealed class GameRow { public string Id = "", Mode = "", Status = "", Opp = "", OppId = ""; public bool Mine; public bool? Won; }
+internal sealed class GameRow { public string Id = "", Mode = "", Status = "", Opp = "", OppId = "", Declined = ""; public bool Mine; public bool? Won; }
 internal sealed class Deck { public int Slot; public string Name = "", Field = ""; public List<string> Cards = new(); }
 
 internal sealed class SdData
@@ -125,7 +125,7 @@ internal sealed class SdData
 			foreach (var g in gs.EnumerateArray())
 				d.Games.Add(new GameRow
 				{
-					Id = J.Str(g, "id"), Mode = J.Str(g, "mode"), Status = J.Str(g, "status"), Opp = J.Str(g, "opp"), OppId = J.Str(g, "oppId"), Mine = J.Bool(g, "mine"),
+					Id = J.Str(g, "id"), Mode = J.Str(g, "mode"), Status = J.Str(g, "status"), Opp = J.Str(g, "opp"), OppId = J.Str(g, "oppId"), Mine = J.Bool(g, "mine"), Declined = J.Str(g, "declined"),
 					Won = g.TryGetProperty("won", out var w) && (w.ValueKind == JsonValueKind.True || w.ValueKind == JsonValueKind.False) ? w.GetBoolean() : null,
 				});
 		if (r.TryGetProperty("decks", out var ds) && ds.ValueKind == JsonValueKind.Array)

@@ -38,6 +38,8 @@ public sealed partial class Plugin
 	private DateTime _pollAt = DateTime.MinValue;
 	private bool _polling, _fast;
 	private long _since;
+	private bool _polledOnce;               // the first poll after a start only notes where we are (no old messages)
+	private readonly List<(string id, string from, double at)> _invites = new();   // challenges waiting for an answer (pop-up)
 	private string _myName = "", _myWorld = "";
 	private string _reqKey = "";            // the roll request we already told the player about
 	private int _reqMax;
@@ -180,7 +182,8 @@ public sealed partial class Plugin
 					foreach (var n in ns.EnumerateArray()) notes.Add((J.Int(n, "n"), J.Str(n, "t"), J.Str(n, "id"), J.Str(n, "from")));
 				string reqId = "", reqKey = ""; int reqMax = 0;
 				if (r.TryGetProperty("sd", out var sd) && sd.ValueKind == JsonValueKind.Object) { reqId = J.Str(sd, "id"); reqMax = J.Int(sd, "max"); reqKey = reqId + "|" + J.Int(sd, "round") + "|" + reqMax; }
-				await Services.Framework.RunOnFrameworkThread(() => Polled(fast, notes, reqId, reqKey, reqMax, since == 0));
+				long now = J.Int(r, "now");
+				await Services.Framework.RunOnFrameworkThread(() => { bool first = !_polledOnce; _polledOnce = true; if (first) _since = Math.Max(_since, now); Polled(fast, notes, reqId, reqKey, reqMax, first); });
 			}
 			catch (Api.ApiException e) when (e.Auth) { await Services.Framework.RunOnFrameworkThread(() => Dropped(e.Message)); }
 			catch (Exception e) { Services.Log.Info("poll: " + e.Message); }
@@ -195,7 +198,19 @@ public sealed partial class Plugin
 		{
 			_since = Math.Max(_since, n.n);
 			if (first) continue;   // after a restart: no old messages
-			if (n.t == "sd") { Services.Chat.Print($"[Sunset Showdown] {n.from} challenges you! Type /showdown to pick your cards."); _sd = null; }
+			if (n.t == "sd")
+			{
+				Services.Chat.Print($"[Sunset Showdown] {n.from} challenges you! Accept or decline in the pop-up (or later with /showdown play).");
+				_sd = null;
+				if (n.id != "" && !_invites.Any(x => x.id == n.id)) _invites.Add((n.id, n.from, Time));
+				try { UIGlobals.PlayChatSoundEffect(5); } catch { }
+			}
+			else if (n.t == "sdno")
+			{
+				Services.Chat.Print($"[Sunset Showdown] {n.from} declined your challenge.");
+				_sd = null;
+				if (_gameId == n.id) _gameAt = DateTime.MinValue;
+			}
 			else if (n.t == "sdgo") { Services.Chat.Print($"[Sunset Showdown] {n.from} picked their cards – the match begins!"); if (_gameId == "" || _gameId == n.id) { OpenGame(n.id); _open = true; _tab = 2; } }
 		}
 		_reqId = reqId; _reqMax = reqMax;
@@ -209,6 +224,58 @@ public sealed partial class Plugin
 		}
 		if (reqKey == "") _reqKey = "";
 	}
+
+	// ====================== CHALLENGE POP-UP ======================
+	// someone challenged you: a small window, also when the album is closed – accept (opens the card picker), decline or later
+	private void DrawInvites()
+	{
+		if (_invites.Count == 0 || !Connected) return;
+		var (id, from, at) = _invites[0];
+		var vp = ImGui.GetMainViewport();
+		ImGui.SetNextWindowPos(vp.Pos + new Vector2(vp.Size.X / 2, vp.Size.Y * 0.28f), ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
+		ImGui.SetNextWindowBgAlpha(0.96f);
+		bool open = true;
+		if (!ImGui.Begin("Sunset Showdown – challenge###sdinvite", ref open, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings))
+		{
+			ImGui.End();
+			if (!open) _invites.RemoveAt(0);
+			return;
+		}
+		// a soft glow line on top that pulses for a few seconds
+		float pulse = (float)Math.Max(0, 1 - (Time - at) / 6) * (0.5f + 0.5f * (float)Math.Sin(Time * 6));
+		var dl = ImGui.GetWindowDrawList();
+		Vector2 wp = ImGui.GetWindowPos(), ws = ImGui.GetWindowSize();
+		dl.AddRectFilled(wp, wp + new Vector2(ws.X, 3), ImGui.GetColorU32(new Vector4(1f, 0.6f, 0.25f, 0.5f + 0.5f * pulse)));
+		ImGui.TextColored(Fire, from);
+		ImGui.SameLine(0, 4);
+		ImGui.TextUnformatted("challenges you to Sunset Showdown!");
+		ImGui.TextColored(Muted, "Pick 3 cards and fight lane by lane with /random.");
+		if (_invites.Count > 1) ImGui.TextColored(Muted, $"+{_invites.Count - 1} more challenge{(_invites.Count == 2 ? "" : "s")} waiting");
+		ImGui.Spacing();
+		ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.2f, 0.55f, 0.3f, 1));
+		if (ImGui.Button("Accept – pick my cards"))
+		{
+			_invites.RemoveAt(0);
+			_open = true; _tab = 2;
+			if (_album == null) LoadAlbum();
+			StartPick(id);
+		}
+		ImGui.PopStyleColor();
+		ImGui.SameLine();
+		if (ImGui.Button("Decline") && !_busy) { _invites.RemoveAt(0); Decline(id, from); }
+		ImGui.SameLine();
+		if (ImGui.Button("Later")) _invites.RemoveAt(0);
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("The challenge stays in your Showdown list (/showdown play).");
+		ImGui.End();
+		if (!open && _invites.Count > 0 && _invites[0].id == id) _invites.RemoveAt(0);
+	}
+
+	private void Decline(string id, string from) => Run(async () =>
+	{
+		await Sd("sdDecline", id);
+		await Services.Framework.RunOnFrameworkThread(() => { _sd = null; if (_pickFor == id) _pickFor = ""; });
+		Services.Chat.Print($"[Sunset Showdown] You declined the challenge of {from}.");
+	});
 
 	// ====================== ROLLS ======================
 	// the button: types /random <max> in the chat for you – only when you click it
@@ -326,7 +393,7 @@ public sealed partial class Plugin
 				ImGui.TableNextColumn();
 				ImGui.TextUnformatted(g.Opp);
 				ImGui.TableNextColumn();
-				string st = g.Status == "pick" ? (g.Mine ? "waiting for the other player" : "pick your cards!") : g.Status == "play" ? "running" : g.Won == true ? "won" : "lost";
+				string st = g.Declined != "" ? (g.Declined == "me" ? "you declined" : "declined") : g.Status == "pick" ? (g.Mine ? "waiting for the other player" : "pick your cards!") : g.Status == "play" ? "running" : g.Won == true ? "won" : "lost";
 				ImGui.TextColored(g.Status == "pick" && !g.Mine ? Fire : g.Won == true ? Good : Muted, st);
 				ImGui.TableNextColumn();
 				if (g.Status == "pick" && !g.Mine) { if (ImGui.SmallButton("Pick cards##" + g.Id)) StartPick(g.Id); }
@@ -688,7 +755,8 @@ public sealed partial class Plugin
 	{
 		if (g.Status == "done")
 		{
-			ImGui.TextColored(g.Winner == "me" ? Good : Fire, g.Winner == "me" ? "You won!" : "You lost.");
+			if (g.Declined != "") ImGui.TextColored(Muted, g.Declined == "me" ? "You declined this challenge." : "They declined your challenge.");
+			else ImGui.TextColored(g.Winner == "me" ? Good : Fire, g.Winner == "me" ? "You won!" : "You lost.");
 			if (g.Winner == "me" && g.MeSup?.Tier == "nova") Sparks(ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
 			if (g.GaveUp != "") { ImGui.SameLine(); ImGui.TextColored(Muted, g.GaveUp == "me" ? "(you gave up)" : "(they gave up)"); }
 			if (ImGui.Button("Back to the list")) { _gameId = ""; _game = null; _sd = null; }

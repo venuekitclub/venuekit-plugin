@@ -190,6 +190,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	private void Draw()
 	{
 		DrawBig();
+		DrawInvites();
 		if (!_open) return;
 		ImGui.SetNextWindowSize(new Vector2(780, 700), ImGuiCond.FirstUseEver);
 		ImGui.SetNextWindowSizeConstraints(new Vector2(440, 380), new Vector2(1800, 1400));

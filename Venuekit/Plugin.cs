@@ -84,6 +84,7 @@ public sealed class Plugin : IDalamudPlugin
 		public HashSet<string> chars = new();
 		public Dictionary<string, int> visits = new();
 		public List<string> income = new();
+		public string incomeCat = "";   // the category for my trades (from my area on the website)
 		public List<(string name, string genre, long start, long end, string twitch)> sets = new();
 		public long lineupStart, lineupEnd;
 		public int? live;
@@ -501,6 +502,7 @@ public sealed class Plugin : IDalamudPlugin
 		i.canPay = Bool(r, "canPay");
 		if (r.TryGetProperty("tabs", out var tb) && tb.ValueKind == JsonValueKind.Array) { i.tabs = new HashSet<string>(); foreach (var t in tb.EnumerateArray()) i.tabs.Add(t.GetString() ?? ""); }
 		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
+		if (r.TryGetProperty("incomeCat", out var icc) && icc.ValueKind == JsonValueKind.String) i.incomeCat = icc.GetString() ?? "";
 		if (r.TryGetProperty("lineup", out var lu) && lu.ValueKind == JsonValueKind.Object && lu.TryGetProperty("sets", out var sets) && sets.ValueKind == JsonValueKind.Array)
 		{
 			i.lineupStart = lu.TryGetProperty("start", out var ls) && ls.ValueKind == JsonValueKind.Number ? ls.GetInt64() : 0;
@@ -1146,15 +1148,15 @@ public sealed class Plugin : IDalamudPlugin
 	}
 
 	// ---------- gil received in trades → payroll accounting (totals per category only) ----------
+	// your area on venuekit.club decides it (barkeepers → "Bar"); older server: "Bar" or the first category
+	private static string IncomeCat(Info i) =>
+		i.incomeCat != "" && i.income.Contains(i.incomeCat) ? i.incomeCat : i.income.FirstOrDefault(c => c.Equals("Bar", StringComparison.OrdinalIgnoreCase)) ?? i.income.FirstOrDefault() ?? "";
 	private string TipCat(Info i) => i.income.FirstOrDefault(c => c.Equals("Tips", StringComparison.OrdinalIgnoreCase) || c.Equals("Tip", StringComparison.OrdinalIgnoreCase)) ?? "";
 	private void DrawIncome(Link l, Info i)
 	{
 		string tipCat = TipCat(i);
 		string[] cats = i.income.Concat(new[] { "Ignore" }).ToArray();
-		int di = Math.Max(0, Array.IndexOf(cats, _cfg.IncomeDefault));
-		ImGui.SetNextItemWidth(130);
-		if (ImGui.Combo("New trades count as##idef", ref di, cats, cats.Length)) { _cfg.IncomeDefault = cats[di]; Save(); }
-		Wrapped(Muted, "Every trade in which you receive gil at the venue shows up here. Only the totals per category go to Venuekit (accounting) – no names.");
+		Wrapped(Muted, $"Every trade in which you receive gil at the venue shows up here and counts as {IncomeCat(i)} – change single trades below if needed. Only the totals per category go to Venuekit (accounting), no names.");
 		if (l.IncomeNight != (i.night?.night ?? "") || l.Income.Count == 0) { ImGui.TextColored(Muted, "No gil received tonight yet."); return; }
 		int n = 0;
 		foreach (var e in l.Income.ToList())
@@ -1254,7 +1256,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (i.income.Count == 0) { why("Payroll is not active at " + l.Venue + "."); return; }
 		if (i.night == null) { why(l.Venue + " is not open right now (opening hours on venuekit.club)."); return; }
 		if (l.IncomeNight != i.night.night) { l.IncomeNight = i.night.night; l.Income.Clear(); l.IncomeSent = ""; }
-		string cat = i.income.Contains(_cfg.IncomeDefault) ? _cfg.IncomeDefault : _cfg.IncomeDefault == "Ignore" ? "" : i.income[0];
+		string cat = IncomeCat(i);
 		l.Income.Add(new IncomeEntry { At = Now, Amount = amount, Partner = partner, Cat = cat });
 		Save();
 		Services.Chat.Print($"[Venuekit] {amount:N0} gil received" + (partner != "" ? $" from {partner}" : "") + (cat != "" ? $" – counted as {cat} (/vk bar to change)." : "."));

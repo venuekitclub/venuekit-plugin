@@ -166,6 +166,34 @@ internal static class CardArt
 	private static void Art(ImDrawListPtr dl, Textures tex, Card c, CardPos pos, Vector2 a, Vector2 b, float rounding, ImDrawFlags corners, Vector2 cardA, Vector2 cardB, float w, Opts o)
 	{
 		Picture(dl, tex, c.Image, pos, a, b, rounding, corners);
+		Extra(dl, tex, c, pos, a, b, rounding, corners, cardA, cardB, w, o);
+		Signature(dl, tex, c, a, b, o);
+	}
+
+	// signed cards: the signature in shiny gold over the lower part of the picture, slightly tilted (like on the website)
+	private static void Signature(ImDrawListPtr dl, Textures tex, Card c, Vector2 a, Vector2 b, Opts o)
+	{
+		if (!c.Signed || !System.Text.RegularExpressions.Regex.IsMatch(c.Signature, "^/blob/[a-f0-9]{32}$")) return;
+		var t = tex.GetShape(c.Signature);
+		if (t == null) return;
+		float bw = b.X - a.X, bh = b.Y - a.Y;
+		Vector2 r0 = new(a.X + bw * 0.08f, b.Y - bh * 0.04f - bh * 0.42f), r1 = new(b.X - bw * 0.05f, b.Y - bh * 0.04f);
+		float rw = r1.X - r0.X, rh = r1.Y - r0.Y, s = Math.Min(rw / Math.Max(1, t.Width), rh / Math.Max(1, t.Height));
+		Vector2 half = new(t.Width * s / 2, t.Height * s / 2), ctr = (r0 + r1) / 2;
+		double ang = -7 * Math.PI / 180;
+		float cs = (float)Math.Cos(ang), sn = (float)Math.Sin(ang);
+		Vector2 Rot(Vector2 d) => ctr + new Vector2(d.X * cs - d.Y * sn, d.X * sn + d.Y * cs);
+		Vector2 p1 = Rot(new(-half.X, -half.Y)), p2 = Rot(new(half.X, -half.Y)), p3 = Rot(new(half.X, half.Y)), p4 = Rot(new(-half.X, half.Y));
+		Vector2 sh = new(1, 1.5f);
+		dl.AddImageQuad(t.Handle, p1 + sh, p2 + sh, p3 + sh, p4 + sh, new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1), U(new Vector4(0, 0, 0, 0.75f)));
+		// gold that shimmers over time
+		float k = 0.5f + 0.5f * (float)Math.Sin(o.Time * 1.3 + c.Number);
+		Vector4 gold = Mix(Hex("#e0a531")!.Value, Hex("#fff3c4")!.Value, k);
+		dl.AddImageQuad(t.Handle, p1, p2, p3, p4, new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1), U(gold));
+	}
+
+	private static void Extra(ImDrawListPtr dl, Textures tex, Card c, CardPos pos, Vector2 a, Vector2 b, float rounding, ImDrawFlags corners, Vector2 cardA, Vector2 cardB, float w, Opts o)
+	{
 		if (c.Image2 == "") return;
 		if (c.Pop)
 		{

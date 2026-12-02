@@ -361,7 +361,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		float w = _cfg.CardWidth, gap = 14;
 		float avail = ImGui.GetContentRegionAvail().X;
 		int cols = Math.Max(1, (int)((avail + gap) / (w + gap)));
-		var o = new CardArt.Opts { Stats = _cfg.ShowStats, Time = Time };
+		var o = new CardArt.Opts { Stats = _cfg.ShowStats, Skills = _album?.Skills, Time = Time };
 		var dl = ImGui.GetWindowDrawList();
 		ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(gap, gap + 4));
 		for (int i = 0; i < list.Count; i++)
@@ -391,7 +391,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		const float w = 300;
 		ImGui.Dummy(new Vector2(w + 8, w * CardArt.Ratio + 8));
 		Vector2 p = ImGui.GetItemRectMin() + new Vector2(4, 4);
-		CardArt.Draw(ImGui.GetWindowDrawList(), _tex, c, v, p, w, new CardArt.Opts { Stats = _cfg.ShowStats, Time = Time, Desc = true });
+		CardArt.Draw(ImGui.GetWindowDrawList(), _tex, c, v, p, w, new CardArt.Opts { Stats = _cfg.ShowStats, Skills = _album?.Skills, Time = Time, Desc = true });
 		ImGui.SameLine();
 		ImGui.BeginGroup();
 		ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + 250);
@@ -451,7 +451,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		cols = Math.Max(1, Math.Min(n, (int)((avail + gap) / (w + gap))));
 		float rowW = cols * w + (cols - 1) * gap, x0 = ImGui.GetCursorPosX() + Math.Max(0, (avail - rowW) / 2);
 		var dl = ImGui.GetWindowDrawList();
-		var opts = new CardArt.Opts { Stats = _cfg.ShowStats || o.Sd, Time = Time };
+		var opts = new CardArt.Opts { Stats = _cfg.ShowStats || o.Sd, Skills = _album?.Skills, Time = Time };
 		ImGui.Dummy(new Vector2(0, 12));
 		ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(gap, gap + 6));
 		for (int i = 0; i < n; i++)

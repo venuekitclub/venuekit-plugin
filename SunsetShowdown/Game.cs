@@ -426,7 +426,7 @@ public sealed partial class Plugin
 		float w = Math.Min(_cfg.CardWidth, 150), gap = 14;
 		int cols = Math.Max(1, (int)((ImGui.GetContentRegionAvail().X + gap) / (w + gap)));
 		var dl = ImGui.GetWindowDrawList();
-		var o = new CardArt.Opts { Stats = true, Time = Time, Desc = false };
+		var o = new CardArt.Opts { Stats = true, Skills = _album?.Skills, Time = Time, Desc = false };
 		ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(gap, gap + 4));
 		for (int i = 0; i < own.Count; i++)
 		{
@@ -581,7 +581,7 @@ public sealed partial class Plugin
 		ImGui.Dummy(new Vector2(w, h));
 		Vector2 p = ImGui.GetItemRectMin();
 		bool hov = ImGui.IsItemHovered();
-		CardArt.Draw(dl, _tex, f.Card!, f.Venue, p, w, new CardArt.Opts { Stats = true, Time = Time, Desc = false, Hover = hov && f.Alive });
+		CardArt.Draw(dl, _tex, f.Card!, f.Venue, p, w, new CardArt.Opts { Stats = true, Skills = _album?.Skills, Hp = f.Hp, Time = Time, Desc = false, Hover = hov && f.Alive });
 		if (!f.Alive)
 		{
 			dl.AddRectFilled(p, p + new Vector2(w, h), ImGui.GetColorU32(new Vector4(0, 0, 0, 0.72f)), w * 0.06f);

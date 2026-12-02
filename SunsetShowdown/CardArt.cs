@@ -31,13 +31,15 @@ internal static class CardArt
 	};
 	public static readonly Dictionary<string, (string name, Vector4 col)> Elements = new()
 	{
-		["sun"] = ("Sun", new(1f, 0.8f, 0.2f, 1f)),
-		["nature"] = ("Nature", new(0.37f, 0.82f, 0.41f, 1f)),
-		["fire"] = ("Fire", new(1f, 0.42f, 0.24f, 1f)),
-		["moon"] = ("Moon", new(0.72f, 0.65f, 1f, 1f)),
-		["water"] = ("Water", new(0.25f, 0.71f, 1f, 1f)),
-		["electricity"] = ("Electricity", new(1f, 0.88f, 0.3f, 1f)),
-		["anomaly"] = ("Anomaly", new(0.88f, 0.36f, 1f, 1f)),
+		["sun"] = ("Sun", Hex("#ff2d6f")!.Value),
+		["nature"] = ("Nature", Hex("#8dff4f")!.Value),
+		["fire"] = ("Fire", Hex("#ff2f2f")!.Value),
+		["moon"] = ("Moon", Hex("#2f7bff")!.Value),
+		["water"] = ("Water", Hex("#22e6ff")!.Value),
+		["electricity"] = ("Electricity", Hex("#ffd23a")!.Value),
+		["anomaly"] = ("Anomaly", Hex("#c34dff")!.Value),
+		// cards from before the renaming
+		["life"] = ("Nature", Hex("#8dff4f")!.Value), ["light"] = ("Fire", Hex("#ff2f2f")!.Value), ["wave"] = ("Water", Hex("#22e6ff")!.Value), ["earth"] = ("Electricity", Hex("#ffd23a")!.Value),
 	};
 	public static readonly Dictionary<string, string> Archetypes = new()
 	{
@@ -147,7 +149,9 @@ internal static class CardArt
 
 	public sealed class Opts
 	{
-		public bool Stats;          // Sunset Showdown values
+		public bool Stats;          // Sunset Showdown view (like on the website: element, ATK/HP, name, skill)
+		public Dictionary<string, SkillInfo>? Skills;
+		public int? Hp;             // current health in a match
 		public bool Hover;
 		public bool Desc = true;
 		public double Time;
@@ -161,6 +165,7 @@ internal static class CardArt
 		Vector4 rc = RarityColor(c.Rarity);
 		if (o.Hover) dl.AddRect(a - new Vector2(3, 3), b + new Vector2(3, 3), U(A(rc, 0.45f)), r + 3, ImDrawFlags.None, 3);
 
+		if (!c.Locked && o.Stats && c.Sd != null && c.Sd.Atk > 0 && !c.Effect) { DrawSd(dl, tex, c, v, a, w, o); return; }
 		if (c.Locked)
 		{
 			dl.AddRectFilled(a, b, U(new Vector4(0.07f, 0.075f, 0.09f, 1f)), r);
@@ -209,26 +214,6 @@ internal static class CardArt
 				int maxL = Math.Max(1, (int)((b.Y - footH - pad * 0.5f - y) / (ds * 1.2f)));
 				foreach (string line in Wrap(c.Desc, ds, w - pad * 2.4f, maxL)) { Text(dl, new Vector2(a.X + pad * 1.2f, y), ds, fg2, line); y += ds * 1.2f; }
 			}
-		}
-		// Sunset Showdown values
-		if (o.Stats && c.Sd != null && c.Sd.Atk > 0)
-		{
-			float ss = w * 0.075f, y0 = c.Full ? a.Y + pad + nameS * 1.4f : artTop + pad * 0.4f;
-			if (Elements.TryGetValue(c.Sd.El, out var el))
-			{
-				string en = el.name;
-				float ew = TextW(en, ss) + ss * 1.3f;
-				Vector2 e0 = new(a.X + pad * 1.4f, y0), e1 = e0 + new Vector2(ew, ss * 1.35f);
-				dl.AddRectFilled(e0, e1, U(new Vector4(0, 0, 0, 0.7f)), ss * 0.6f);
-				dl.AddCircleFilled(e0 + new Vector2(ss * 0.6f, ss * 0.67f), ss * 0.32f, U(el.col));
-				Text(dl, e0 + new Vector2(ss * 1.1f, ss * 0.15f), ss, el.col, en);
-			}
-			string st = "ATK " + c.Sd.Atk + "   HP " + c.Sd.Hp;
-			float sw = TextW(st, ss) + ss;
-			float yb = c.Full ? b.Y - footH - ss * 2.2f : artBot - ss * 1.6f - pad * 0.3f;
-			Vector2 s0 = new(a.X + w / 2 - sw / 2, yb);
-			dl.AddRectFilled(s0, s0 + new Vector2(sw, ss * 1.35f), U(new Vector4(0, 0, 0, 0.75f)), ss * 0.6f);
-			Text(dl, s0 + new Vector2(ss * 0.5f, ss * 0.15f), ss, new Vector4(1, 1, 1, 1), st);
 		}
 		// foot: venue · rarity #n/total
 		string no = RarityName(c.Rarity) + (c.Rarity == "secret" || c.Signed ? "" : " · #" + (c.Number > 0 ? c.Number.ToString() : "?") + (c.Total > 0 ? "/" + c.Total : ""));
@@ -284,6 +269,194 @@ internal static class CardArt
 			dl.AddRectFilled(t0p, t0p + new Vector2(tw, ts * 1.4f), U(new Vector4(0, 0, 0, 0.75f)), ts * 0.5f);
 			Text(dl, t0p + new Vector2(ts * 0.5f, ts * 0.2f), ts, c.Signed ? Fire : new Vector4(1f, 0.85f, 0.4f, 1f), tag);
 		}
+	}
+
+	private static readonly Dictionary<string, string> Kinds = new() { ["passive"] = "PASSIVE", ["active"] = "ONCE PER ROUND", ["reactive"] = "REACTIVE" };
+
+	// the Sunset Showdown view of a player card (gs/CardRender.html vkSdCardHtml): picture fills the card,
+	// element + archetype top left, ATK | HP top right, big name + title, skill box, venue + rarity in the footer
+	private static void DrawSd(ImDrawListPtr dl, Textures tex, Card c, Venue v, Vector2 a, float w, Opts o)
+	{
+		float h = w * Ratio, r = w * 0.06f;
+		Vector2 b = a + new Vector2(w, h);
+		var sd = c.Sd!;
+		var (elName, ec) = Elements.TryGetValue(sd.El, out var e) ? e : Elements["anomaly"];
+		Vector4 rc = RarityColor(c.Rarity), white = new(1, 1, 1, 1), bgc = new(0.024f, 0.031f, 0.047f, 1f);
+		bool fa = c.Full;
+		if (o.Hover) dl.AddRect(a - new Vector2(3, 3), b + new Vector2(3, 3), U(A(ec, 0.5f)), r + 3, ImDrawFlags.None, 3);
+		dl.AddRectFilled(a, b, U(ThemeBg(c.Theme, v) * new Vector4(0.6f, 0.6f, 0.6f, 1f) + new Vector4(0, 0, 0, 0.4f)), r);
+		dl.PushClipRect(a, b, true);
+		var pos = c.SdPos ?? c.Pos;
+		if (fa)
+		{
+			Picture(dl, tex, c.Image, pos, a, b, r, ImDrawFlags.RoundCornersAll);
+			Fade(dl, a, b, 0f, 0.18f, A(bgc, 0.65f), A(bgc, 0f));
+			Fade(dl, a, b, 0.6f, 1f, A(bgc, 0f), A(bgc, 0.8f));
+		}
+		else
+		{
+			Vector2 ab = new(b.X, a.Y + h * 0.66f);
+			Picture(dl, tex, c.Image, pos, a, ab, r, ImDrawFlags.RoundCornersTop);
+			Fade(dl, a, b, 0f, 0.66f * 0.28f, A(bgc, 0.7f), A(bgc, 0f));
+			// the picture fades into the card below
+			Vector4 under = ThemeBg(c.Theme, v) * new Vector4(0.6f, 0.6f, 0.6f, 1f) + new Vector4(0, 0, 0, 0.4f);
+			Fade(dl, a, b, 0.66f * 0.62f, 0.66f, A(under, 0f), under);
+		}
+		float pad = w * 0.035f;
+		// ---- top left: element orb + name + archetype
+		{
+			float orb = w * 0.11f, es = w * 0.042f, ars = w * 0.036f;
+			string en = elName.ToUpperInvariant(), an = Archetypes.TryGetValue(sd.Arch, out var arn) ? arn : "";
+			float tw = Math.Max(TextW(en, es), an != "" ? TextW(an, ars) : 0);
+			float maxW = w * 0.52f;
+			Vector2 p0 = a + new Vector2(pad, pad), p1 = p0 + new Vector2(Math.Min(maxW, orb + w * 0.045f + tw), orb + w * 0.02f);
+			dl.AddRectFilled(p0, p1, U(new Vector4(0.024f, 0.035f, 0.063f, 0.75f)), (p1.Y - p0.Y) / 2);
+			dl.AddRect(p0, p1, U(A(ec, 0.6f)), (p1.Y - p0.Y) / 2, ImDrawFlags.None, 1);
+			Vector2 oc = p0 + new Vector2(w * 0.01f + orb / 2, (p1.Y - p0.Y) / 2);
+			dl.AddCircleFilled(oc, orb / 2 + w * 0.02f, U(A(ec, 0.18f)));
+			dl.AddCircleFilled(oc, orb / 2, U(Mix(new Vector4(0.043f, 0.059f, 0.09f, 1f), ec, 0.4f)));
+			dl.AddCircle(oc, orb / 2, U(ec), 0, Math.Max(1f, w * 0.008f));
+			dl.AddCircleFilled(oc, orb * 0.16f, U(ec));
+			float tx = oc.X + orb / 2 + w * 0.02f, room = p1.X - tx - w * 0.015f;
+			if (an != "")
+			{
+				Text(dl, new Vector2(tx, oc.Y - es * 1.0f), es, white, Fit(en, es, room));
+				Text(dl, new Vector2(tx, oc.Y + es * 0.05f), ars, new Vector4(0.95f, 0.96f, 0.98f, 0.82f), Fit(an, ars, room));
+			}
+			else Text(dl, new Vector2(tx, oc.Y - es / 2), es, white, Fit(en, es, room));
+		}
+		// ---- top right: ATK | HP
+		{
+			float ls = w * 0.028f, ns = w * 0.064f;
+			string atk = sd.Atk.ToString(), hp = (o.Hp != null ? Math.Max(0, o.Hp.Value) : sd.Hp).ToString();
+			float c1 = Math.Max(TextW(atk, ns), TextW("ATK", ls)) + w * 0.036f, c2 = Math.Max(TextW(hp, ns), TextW("HP", ls)) + w * 0.036f;
+			float bw = c1 + c2 + w * 0.024f, bh = ls * 1.25f + ns + w * 0.03f;
+			Vector2 p0 = new(b.X - pad - bw, a.Y + pad), p1 = p0 + new Vector2(bw, bh);
+			dl.AddRectFilled(p0, p1, U(new Vector4(0.024f, 0.035f, 0.063f, 0.78f)), w * 0.035f);
+			dl.AddRect(p0, p1, U(A(ec, 0.6f)), w * 0.035f, ImDrawFlags.None, 1);
+			Vector4 lc = Mix(ec, white, 0.3f);
+			float x1 = p0.X + w * 0.012f, y = p0.Y + w * 0.012f;
+			Text(dl, new Vector2(x1 + c1 / 2 - TextW("ATK", ls) / 2, y), ls, lc, "ATK");
+			Text(dl, new Vector2(x1 + c1 / 2 - TextW(atk, ns) / 2, y + ls * 1.2f), ns, white, atk);
+			dl.AddLine(new Vector2(x1 + c1, y), new Vector2(x1 + c1, p1.Y - w * 0.012f), U(new Vector4(1, 1, 1, 0.22f)), 1);
+			Text(dl, new Vector2(x1 + c1 + c2 / 2 - TextW("HP", ls) / 2, y), ls, lc, "HP");
+			Text(dl, new Vector2(x1 + c1 + c2 / 2 - TextW(hp, ns) / 2, y + ls * 1.2f), ns, white, hp);
+			if (o.Hp != null && sd.Hp > 0)
+			{
+				float k = Math.Clamp((float)o.Hp.Value / sd.Hp, 0, 1);
+				Vector2 h0 = new(p0.X + w * 0.03f, p1.Y + w * 0.006f), h1 = new(p1.X - w * 0.03f, h0.Y + w * 0.016f);
+				dl.AddRectFilled(h0, h1, U(new Vector4(0, 0, 0, 0.6f)), 9);
+				if (k > 0) dl.AddRectFilled(h0, new Vector2(h0.X + (h1.X - h0.X) * k, h1.Y), U(k > 0.5f ? new Vector4(0.31f, 0.88f, 0.43f, 1) : k > 0.25f ? new Vector4(1f, 0.82f, 0.23f, 1) : new Vector4(1f, 0.3f, 0.43f, 1)), 9);
+			}
+		}
+		// ---- bottom part (from the foot upwards): foot, skill box, name + title
+		float fs = w * 0.05f, footH = fs * 1.6f + (c.Gposer != "" ? fs * 1.1f : 0);
+		float yb = b.Y - footH - w * 0.02f;
+		SkillInfo? sk = null;
+		if (o.Skills != null && sd.Sk != "") o.Skills.TryGetValue(sd.Sk, out sk);
+		bool showSk = sk != null && (!fa || o.Hover) && w >= 110;
+		if (showSk)
+		{
+			float sn = w * 0.052f, ks = w * 0.032f, ts = w * 0.036f, mx = w * 0.045f, inner = w - mx * 2 - w * 0.07f;
+			string kind = Kinds.TryGetValue(sk!.Kind, out var kn) ? kn : sk.Kind.ToUpperInvariant();
+			string text = System.Text.RegularExpressions.Regex.Replace(sk.Text, @"^(Once per round|Every round):\s*", "");
+			var lines = w >= 160 ? Wrap(text, ts, inner, w >= 260 ? 5 : 3) : new List<string>();
+			float bh = w * 0.022f + sn * 1.15f + ks * 1.3f + lines.Count * ts * 1.3f + w * 0.026f;
+			Vector2 s0 = new(a.X + mx, yb - bh), s1 = new(b.X - mx, yb);
+			dl.AddRectFilled(s0, s1, U(new Vector4(0.024f, 0.035f, 0.063f, 0.82f)), w * 0.035f);
+			dl.AddRect(s0, s1, U(A(ec, 0.55f)), w * 0.035f, ImDrawFlags.None, 1);
+			float y = s0.Y + w * 0.022f;
+			string nm = Fit(sk.Name, sn, inner);
+			Text(dl, new Vector2((s0.X + s1.X) / 2 - TextW(nm, sn) / 2, y), sn, white, nm); y += sn * 1.15f;
+			Text(dl, new Vector2((s0.X + s1.X) / 2 - TextW(kind, ks) / 2, y), ks, new Vector4(1, 1, 1, 0.65f), kind); y += ks * 1.3f;
+			foreach (var l in lines) { Text(dl, new Vector2((s0.X + s1.X) / 2 - TextW(l, ts) / 2, y), ts, new Vector4(0.95f, 0.96f, 0.98f, 0.85f), l); y += ts * 1.3f; }
+			yb = s0.Y - w * 0.025f;
+		}
+		{
+			float ts = w * 0.045f;
+			if (c.SdTitle != "")
+			{
+				string t = Fit(c.SdTitle, ts, w * 0.92f);
+				Text(dl, new Vector2(a.X + w / 2 - TextW(t, ts) / 2, yb - ts * 1.1f), ts, new Vector4(0.95f, 0.96f, 0.98f, 0.9f), t, true);
+				yb -= ts * 1.15f;
+			}
+			float ns = w * 0.1f, nw = TextW(c.Name, ns);
+			if (nw > w * 0.92f) { ns *= w * 0.92f / nw; nw = TextW(c.Name, ns); }
+			Vector2 np = new(a.X + w / 2 - nw / 2, yb - ns * 1.1f);
+			// glow in the element colour, then the name
+			for (int i = 0; i < 4; i++)
+			{
+				var d = new Vector2(i % 2 == 0 ? -1 : 1, i < 2 ? -1 : 1) * Math.Max(1f, w * 0.006f);
+				dl.AddText(ImGui.GetFont(), ns, np + d, U(A(ec, 0.45f)), c.Name);
+			}
+			dl.AddText(ImGui.GetFont(), ns, np + new Vector2(0, Math.Max(1f, w * 0.008f)), U(new Vector4(0, 0, 0, 0.8f)), c.Name);
+			Vector4 nc = c.Rarity == "secret" ? HueColor((float)o.Time * 0.15f) : white;
+			dl.AddText(ImGui.GetFont(), ns, np, U(nc), c.Name);
+		}
+		// ---- foot
+		{
+			float y = b.Y - footH - w * 0.005f;
+			string no = RarityName(c.Rarity).ToUpperInvariant() + (c.Rarity == "secret" || c.Signed ? "" : " · #" + (c.Number > 0 ? c.Number.ToString() : "?") + (c.Total > 0 ? "/" + c.Total : ""));
+			float nw = TextW(no, fs);
+			Text(dl, new Vector2(b.X - pad - nw, y + fs * 0.3f), fs, rc, no, true);
+			float lx = a.X + pad;
+			var logo = tex.Get(v.Logo);
+			if (logo != null)
+			{
+				float ls = fs * 1.5f;
+				dl.AddImage(logo.Handle, new Vector2(lx, y + fs * 0.05f), new Vector2(lx + ls, y + fs * 0.05f + ls));
+				lx += ls + w * 0.015f;
+			}
+			Text(dl, new Vector2(lx, y + fs * 0.3f), fs, new Vector4(0.95f, 0.96f, 0.98f, 0.75f), Fit(v.Name, fs, b.X - pad - nw - lx - w * 0.02f), true);
+			if (c.Gposer != "")
+			{
+				float gs = fs * 0.8f;
+				string gp = Fit(c.Gposer, gs, w * 0.5f);
+				Text(dl, new Vector2(b.X - pad - TextW(gp, gs), y + fs * 1.55f), gs, new Vector4(0.95f, 0.96f, 0.98f, 0.6f), gp, true);
+			}
+		}
+		// shine of special finishes
+		if (c.Finish != "normal" && c.Finish != "fullart")
+		{
+			float per = 4.5f, ph = (float)(((o.Time + c.Number * 0.77) % per) / per);
+			float bx = a.X - w * 0.6f + ph * w * 2.2f, bw2 = w * 0.22f;
+			Vector4 tint = FinishTint(c.Finish, (float)o.Time + c.Number);
+			uint t0 = U(A(tint, 0f)), t1 = U(A(tint, 0.3f));
+			dl.AddRectFilledMultiColor(new Vector2(bx - bw2, a.Y), new Vector2(bx, b.Y), t0, t1, t1, t0);
+			dl.AddRectFilledMultiColor(new Vector2(bx, a.Y), new Vector2(bx + bw2, b.Y), t1, t0, t0, t1);
+		}
+		dl.PopClipRect();
+		// frame: rarity outside, element line + glow inside
+		dl.AddRect(a, b, U(c.Finish == "gold" ? new Vector4(1f, 0.82f, 0.35f, 1f) : Mix(rc, new Vector4(0.75f, 0.78f, 0.82f, 1f), c.Rarity == "common" ? 0.6f : 0f)), r, ImDrawFlags.None, Math.Max(2f, w * 0.03f));
+		float ins = Math.Max(2f, w * 0.03f);
+		dl.AddRect(a + new Vector2(ins, ins), b - new Vector2(ins, ins), U(ec), r - ins * 0.6f, ImDrawFlags.None, Math.Max(1f, w * 0.012f));
+		dl.AddRect(a + new Vector2(ins * 1.8f, ins * 1.8f), b - new Vector2(ins * 1.8f, ins * 1.8f), U(A(ec, 0.25f)), r - ins, ImDrawFlags.None, Math.Max(1f, w * 0.02f));
+		// badges
+		float bs = Math.Max(11f, w * 0.08f);
+		if (c.Count > 1)
+		{
+			string cnt = "x" + c.Count;
+			float cw = TextW(cnt, bs) + bs * 0.9f;
+			Vector2 c0 = new(b.X - cw + w * 0.02f, a.Y - bs * 0.45f);
+			dl.AddRectFilled(c0, c0 + new Vector2(cw, bs * 1.4f), U(new Vector4(0.1f, 0.1f, 0.14f, 0.95f)), bs * 0.7f);
+			dl.AddRect(c0, c0 + new Vector2(cw, bs * 1.4f), U(Ice), bs * 0.7f, ImDrawFlags.None, 1);
+			Text(dl, c0 + new Vector2(bs * 0.45f, bs * 0.2f), bs, Ice, cnt);
+		}
+		if (c.IsNew)
+		{
+			float nw2 = TextW("NEW", bs) + bs * 0.9f;
+			Vector2 n0 = new(a.X - w * 0.02f, a.Y - bs * 0.45f);
+			dl.AddRectFilled(n0, n0 + new Vector2(nw2, bs * 1.4f), U(Fire), bs * 0.7f);
+			Text(dl, n0 + new Vector2(bs * 0.45f, bs * 0.2f), bs, new Vector4(0.1f, 0.05f, 0, 1), "NEW");
+		}
+	}
+
+	// a vertical fade between two heights (fractions of the card)
+	private static void Fade(ImDrawListPtr dl, Vector2 a, Vector2 b, float f0, float f1, Vector4 c0, Vector4 c1)
+	{
+		float h = b.Y - a.Y;
+		uint u0 = U(c0), u1 = U(c1);
+		dl.AddRectFilledMultiColor(new Vector2(a.X, a.Y + h * f0), new Vector2(b.X, a.Y + h * f1), u0, u0, u1, u1);
 	}
 
 	// the back of a card (booster pack opening)

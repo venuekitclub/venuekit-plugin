@@ -11,6 +11,8 @@ internal sealed class Card
 {
 	public string Id = "", Name = "", Desc = "", Image = "", Rarity = "common", Finish = "normal", Theme = "dark", Gposer = "", SignedBy = "";
 	public CardPos Pos = new();
+	public CardPos? SdPos;           // own picture position for the Sunset Showdown view (null = use Pos)
+	public string SdTitle = "";
 	public bool Full, Locked, SoldOut, Signed, IsNew;
 	public int Number, Total, Count, Limit, Serial;
 	public List<int> Serials = new();
@@ -32,6 +34,12 @@ internal sealed class Card
 		};
 		if (c.TryGetProperty("pos", out var p) && p.ValueKind == JsonValueKind.Object)
 			x.Pos = new CardPos { X = J.Num(p, "x"), Y = J.Num(p, "y"), Z = J.Num(p, "z", 100) };
+		if (c.TryGetProperty("sdPos", out var sp) && sp.ValueKind == JsonValueKind.Object)
+		{
+			var q = new CardPos { X = J.Num(sp, "x"), Y = J.Num(sp, "y"), Z = J.Num(sp, "z", 100) };
+			if (q.X != 0 || q.Y != 0 || q.Z != 100) x.SdPos = q;
+		}
+		x.SdTitle = J.Str(c, "sdTitle");
 		if (c.TryGetProperty("serials", out var s) && s.ValueKind == JsonValueKind.Array)
 			foreach (var n in s.EnumerateArray()) if (n.ValueKind == JsonValueKind.Number) x.Serials.Add(n.GetInt32());
 		if (c.TryGetProperty("packs", out var pk) && pk.ValueKind == JsonValueKind.Array)

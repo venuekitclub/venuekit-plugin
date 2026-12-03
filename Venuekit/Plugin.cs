@@ -29,7 +29,7 @@ namespace Venuekit;
 //  • stamps: guests who linked their character on venuekit.club get their stamp after ~15 min at the venue
 //    (the plugin only gets hashes of linked characters and reports only matches)
 // The plugin never sends chat messages by itself.
-public sealed class Plugin : IDalamudPlugin
+public sealed partial class Plugin : IDalamudPlugin
 {
 	private static readonly string[] Commands = { "/venuekit", "/vk" };
 	private const double TickSec = 10, SendEverySec = 300, InfoEverySec = 300;
@@ -92,7 +92,7 @@ public sealed class Plugin : IDalamudPlugin
 		public Buyout? buyout;
 		public HashSet<string>? tabs;     // null = every tab (older server)
 		public string logo = "";
-		public bool canPay;
+		public bool canPay, canAcc;
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -148,6 +148,7 @@ public sealed class Plugin : IDalamudPlugin
 		if (a == "door") { _open = true; _tab = 2; return; }
 		if (a == "bar") { _open = true; _tab = 4; return; }
 		if (a == "pay") { _open = true; _tab = 6; return; }
+		if (a == "acc" || a == "accounting") { _open = true; _tab = 7; return; }
 		if (a == "djs" || a == "dj") { _open = true; _tab = 5; return; }
 		Toggle();
 	}
@@ -532,6 +533,7 @@ public sealed class Plugin : IDalamudPlugin
 		i.buyout = ParseBuyout(r);
 		i.logo = Str(r, "logo");
 		i.canPay = Bool(r, "canPay");
+		i.canAcc = Bool(r, "canAcc");
 		if (r.TryGetProperty("tabs", out var tb) && tb.ValueKind == JsonValueKind.Array) { i.tabs = new HashSet<string>(); foreach (var t in tb.EnumerateArray()) i.tabs.Add(t.GetString() ?? ""); }
 		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
 		if (r.TryGetProperty("incomeCat", out var icc) && icc.ValueKind == JsonValueKind.String) i.incomeCat = icc.GetString() ?? "";
@@ -673,6 +675,7 @@ public sealed class Plugin : IDalamudPlugin
 				if (Can("door") && Tab("Door", 2)) { DrawDoor(); ImGui.EndTabItem(); }
 				if (Can("raffle") && Tab("Raffle", 3)) { DrawRaffle(); ImGui.EndTabItem(); }
 				if (CanPay() && Tab("Pay", 6)) { DrawPay(); ImGui.EndTabItem(); }
+				if (CanAcc() && Tab("Accounting", 7)) { DrawAccounting(); ImGui.EndTabItem(); }
 				ImGui.EndTabBar();
 			}
 			_tab = -1;

@@ -87,11 +87,13 @@ internal sealed class BindersData
 	public bool Anim, Plus;
 	public int Max = 5, Free = 5, PagesMax = 30;
 	public string Shop = "";
+	public List<string> Xmas = new();   // Christmas covers unlocked in the advent calendar
 
 	public static BindersData Parse(JsonElement r)
 	{
 		var d = new BindersData { Anim = J.Bool(r, "anim"), Plus = J.Bool(r, "plus"), Max = Math.Max(1, J.Int(r, "max")), Free = J.Int(r, "free"), PagesMax = Math.Max(1, J.Int(r, "pagesMax")), Shop = J.Str(r, "shop") };
 		if (r.TryGetProperty("binders", out var bs) && bs.ValueKind == JsonValueKind.Array) foreach (var b in bs.EnumerateArray()) d.Binders.Add(Binder.Parse(b));
+		if (r.TryGetProperty("xmas", out var xs) && xs.ValueKind == JsonValueKind.Array) foreach (var x in xs.EnumerateArray()) if (x.ValueKind == JsonValueKind.String) d.Xmas.Add(x.GetString() ?? "");
 		if (r.TryGetProperty("sets", out var ss) && ss.ValueKind == JsonValueKind.Array) foreach (var s in ss.EnumerateArray()) d.Sets.Add(SetBinder.Parse(s));
 		return d;
 	}
@@ -104,6 +106,7 @@ public sealed partial class Plugin
 {
 	private static readonly string[] Covers = { "midnight", "ice", "ember", "gold", "rose", "forest", "galaxy", "leather" };
 	private static readonly string[] CoversAnim = { "aurora", "starfall", "prism", "inferno" };
+	private static readonly string[] CoversXmas = { "candycane", "gingerbread", "snownight" };
 
 	private BindersData? _bd;
 	private DateTime _bdAt = DateTime.MinValue;
@@ -394,6 +397,7 @@ public sealed partial class Plugin
 		ImGui.TextColored(Muted, "·");
 		ImGui.SameLine();
 		CoverSwatches(b.Cover, CoversAnim, d.Anim);
+		if (d.Xmas.Count > 0) { ImGui.SameLine(); ImGui.TextColored(Muted, "·"); ImGui.SameLine(); CoverSwatches(b.Cover, CoversXmas, true, d.Xmas); }
 		ImGui.Checkbox("Name on the cover", ref b.Cover.Title);
 		ImGui.SameLine();
 		ImGui.SetNextItemWidth(Math.Min(200, Math.Max(80, ImGui.GetContentRegionAvail().X - 10)));
@@ -446,12 +450,13 @@ public sealed partial class Plugin
 		}
 	}
 
-	private void CoverSwatches(BinderCover cv, string[] list, bool on)
+	private void CoverSwatches(BinderCover cv, string[] list, bool onAll, List<string>? unlocked = null)
 	{
 		var dl = ImGui.GetWindowDrawList();
 		for (int i = 0; i < list.Length; i++)
 		{
 			if (i > 0) ImGui.SameLine(0, 4);
+			bool on = onAll && (unlocked == null || unlocked.Contains(list[i]));
 			Vector2 p = ImGui.GetCursorScreenPos();
 			if (!on) ImGui.BeginDisabled();
 			bool click = ImGui.InvisibleButton("##sw" + list[i], new Vector2(20, 26));
@@ -459,7 +464,7 @@ public sealed partial class Plugin
 			DrawCover(dl, new BinderCover { Bg = list[i] }, "", p, new Vector2(20, 26), Time);
 			if (!on) dl.AddRectFilled(p, p + new Vector2(20, 26), CardArt.U(new Vector4(0, 0, 0, 0.55f)), 3);
 			if (cv.Bg == list[i]) dl.AddRect(p - new Vector2(2, 2), p + new Vector2(22, 28), CardArt.U(Ice), 4, ImDrawFlags.None, 2);
-			if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip(char.ToUpper(list[i][0]) + list[i][1..] + (on ? "" : " · animated covers come with the Nova supporter badge"));
+			if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip(char.ToUpper(list[i][0]) + list[i][1..] + (on ? "" : unlocked != null ? " · behind a door of the advent calendar" : " · animated covers come with the Nova supporter badge"));
 			if (click && on) cv.Bg = list[i];
 		}
 	}
@@ -632,6 +637,26 @@ public sealed partial class Plugin
 				Shine(dl, a, size, ft);
 				break;
 			}
+			case "candycane":
+				dl.AddRectFilled(a, b, U(C("#ffffff")));
+				for (float x = -size.Y; x < size.X; x += size.X * 0.28f)
+				{
+					float w = size.X * 0.12f;
+					dl.AddQuadFilled(new Vector2(a.X + x, b.Y), new Vector2(a.X + x + w, b.Y), new Vector2(a.X + x + w + size.Y, a.Y), new Vector2(a.X + x + size.Y, a.Y), U(C("#e8344a")));
+					dl.AddQuadFilled(new Vector2(a.X + x + w * 1.4f, b.Y), new Vector2(a.X + x + w * 1.75f, b.Y), new Vector2(a.X + x + w * 1.75f + size.Y, a.Y), new Vector2(a.X + x + w * 1.4f + size.Y, a.Y), U(C("#2f9d5b")));
+				}
+				break;
+			case "gingerbread":
+				Grad(C("#c9874a"), C("#7a4320"));
+				for (float x = a.X + size.X * 0.22f; x < b.X; x += size.X * 0.24f) dl.AddLine(new Vector2(x, a.Y), new Vector2(x, b.Y), U(new Vector4(1, 1, 1, 0.5f)), Math.Max(1, size.X * 0.02f));
+				foreach (var (fx, fy) in new[] { (0.2f, 0.18f), (0.78f, 0.3f), (0.35f, 0.72f), (0.82f, 0.82f) }) dl.AddCircleFilled(a + size * new Vector2(fx, fy), Math.Max(1, size.X * 0.03f), U(new Vector4(1, 1, 1, 1)));
+				break;
+			case "snownight":
+				dl.AddRectFilledMultiColor(a, b, U(C("#0b1430")), U(C("#0b1430")), U(C("#3d5c9a")), U(C("#3d5c9a")));
+				foreach (var (fx, fy) in new[] { (0.15f, 0.2f), (0.6f, 0.12f), (0.85f, 0.38f), (0.35f, 0.45f), (0.72f, 0.62f), (0.5f, 0.3f) }) dl.AddCircleFilled(a + size * new Vector2(fx, fy), Math.Max(0.8f, size.X * 0.015f), U(new Vector4(1, 1, 1, 0.9f)));
+				dl.AddCircleFilled(new Vector2(a.X + size.X * 0.3f, b.Y + size.Y * 0.18f), size.X * 0.55f, U(C("#f4f8ff")));
+				dl.AddCircleFilled(new Vector2(a.X + size.X * 0.9f, b.Y + size.Y * 0.22f), size.X * 0.5f, U(C("#e3ecff")));
+				break;
 			default: Grad(C("#1d2440"), C("#0b0e1a")); break;
 		}
 		if (cv.Img != "")

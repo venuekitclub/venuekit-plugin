@@ -1,0 +1,22 @@
+name: retag
+on:
+  push:
+    branches: [main]
+    paths: ['.github/retag.txt']
+permissions:
+  contents: write
+jobs:
+  retag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move the release tags to the cleaned-up commits
+        run: |
+          [ -f .github/retag.txt ] || exit 0
+          while read -r t s; do
+            [ -n "$t" ] || continue
+            git tag -f "$t" "$s"
+            git push -f origin "refs/tags/$t"
+          done < .github/retag.txt

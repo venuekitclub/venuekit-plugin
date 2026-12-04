@@ -361,7 +361,7 @@ public sealed partial class Plugin : IDalamudPlugin
 				_pending.Add(new Pending { key = key, text = s.text, due = d, venue = l.Venue });
 				if (_cfg.ShoutSound) PlaySound();
 				// echo – only you see it
-				Services.Chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = "[Venuekit] Time to shout" + (_cfg.Links.Count > 1 ? " (" + l.Venue + ")" : "") + ": " + s.text });
+				Services.Chat.Print(new XivChatEntry { Type = XivChatType.Echo, Message = "[Venuekit] Time to shout" + (_cfg.Links.Count > 1 ? " (" + l.Venue + ")" : "") + ": " + string.Join("  |  ", ShoutParts(s.text).Select(x => x.msg)) });
 			}
 		if (_cfg.ShoutsDone.Count > 300) _cfg.ShoutsDone.RemoveRange(0, _cfg.ShoutsDone.Count - 300);
 	}
@@ -374,29 +374,62 @@ public sealed partial class Plugin : IDalamudPlugin
 	// "Shout now": posts the planned shout – only when you click the button. Only chat channels are allowed
 	// (/sh, /y, /s, /fc, /p …); a shout without a channel goes to the chat channel you have selected.
 	private static readonly string[] ShoutCmds = { "/sh", "/shout", "/y", "/yell", "/s", "/say", "/fc", "/freecompany", "/p", "/party" };
+	// A shout can be several chat messages, like a macro: one per line, and <wait.2> waits 2 seconds before the next.
+	// A line without a channel uses the channel of the line before (/y line, then "more text" = /y more text).
+	private static List<(string msg, double wait)> ShoutParts(string text)
+	{
+		var parts = new List<(string, double)>();
+		double wait = 0;
+		string chan = "";
+		foreach (var piece in System.Text.RegularExpressions.Regex.Split(text.Replace("\r", ""), @"(<wait\.\d+(?:\.\d+)?>|\n)"))
+		{
+			var m = System.Text.RegularExpressions.Regex.Match(piece, @"^<wait\.(\d+(?:\.\d+)?)>$");
+			if (m.Success) { wait += double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture); continue; }
+			string t = piece.Trim();
+			if (t == "") continue;
+			if (!t.StartsWith("/") && chan != "") t = chan + " " + t;
+			if (t.StartsWith("/")) chan = t.Split(' ', 2)[0];
+			while (System.Text.Encoding.UTF8.GetByteCount(t) > 500) t = t[..^1];
+			parts.Add((t, parts.Count == 0 ? 0 : Math.Clamp(wait, 0.6, 60)));
+			wait = 0;
+		}
+		return parts;
+	}
 	private static bool ShoutOk(string text)
 	{
-		string t = text.Trim();
-		if (t == "") return false;
-		if (!t.StartsWith("/")) return true;
-		string cmd = t.Split(' ', 2)[0].ToLowerInvariant();
-		return ShoutCmds.Contains(cmd) && t.Length > cmd.Length + 1;
-	}
-	private static unsafe void SendShout(string text)
-	{
-		string t = string.Join(" ", text.Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries)).Trim();
-		if (!ShoutOk(t)) { Services.Chat.Print("[Venuekit] This shout can not be sent by the plugin – please copy it."); return; }
-		while (System.Text.Encoding.UTF8.GetByteCount(t) > 500) t = t[..^1];
-		string msg = t;
-		Services.Framework.RunOnFrameworkThread(() =>
+		var parts = ShoutParts(text);
+		if (parts.Count == 0 || parts.Count > 10) return false;
+		foreach (var (t, _) in parts)
 		{
-			try
+			if (!t.StartsWith("/")) continue;
+			string cmd = t.Split(' ', 2)[0].ToLowerInvariant();
+			if (!ShoutCmds.Contains(cmd) || t.Length <= cmd.Length + 1) return false;
+		}
+		return true;
+	}
+	private static string ShoutCount(string text) { int n = ShoutParts(text).Count; return n > 1 ? $" ({n} messages)" : ""; }
+	private static unsafe void SendOne(string msg)
+	{
+		try
+		{
+			var u = Utf8String.FromString(msg);
+			UIModule.Instance()->ProcessChatBoxEntry(u);
+			u->Dtor(true);
+		}
+		catch (Exception e) { Services.Log.Warning("shout: " + e.Message); Services.Chat.Print("[Venuekit] The shout could not be sent – please copy it."); }
+	}
+	// only on your click; the messages of one shout go out one after the other (with their waits)
+	private static void SendShout(string text)
+	{
+		if (!ShoutOk(text)) { Services.Chat.Print("[Venuekit] This shout can not be sent by the plugin – please copy it."); return; }
+		var parts = ShoutParts(text);
+		Task.Run(async () =>
+		{
+			foreach (var (msg, wait) in parts)
 			{
-				var u = Utf8String.FromString(msg);
-				UIModule.Instance()->ProcessChatBoxEntry(u);
-				u->Dtor(true);
+				if (wait > 0) await Task.Delay(TimeSpan.FromSeconds(wait));
+				await Services.Framework.RunOnFrameworkThread(() => SendOne(msg));
 			}
-			catch (Exception e) { Services.Log.Warning("shout: " + e.Message); Services.Chat.Print("[Venuekit] The shout could not be sent – please copy it."); }
 		});
 	}
 
@@ -961,7 +994,7 @@ public sealed partial class Plugin : IDalamudPlugin
 			ImGui.TextUnformatted(s.text);
 			ImGui.PopTextWrapPos();
 			ImGui.SameLine();
-			if (ShoutOk(s.text)) { if (ImGui.SmallButton("Shout now##shn" + n)) SendShout(s.text); ImGui.SameLine(); }
+			if (ShoutOk(s.text)) { if (ImGui.SmallButton("Shout now" + ShoutCount(s.text) + "##shn" + n)) SendShout(s.text); ImGui.SameLine(); }
 			if (ImGui.SmallButton("Copy##sh" + n++)) Copy(s.text, "Shout");
 		}
 		ImGui.Spacing();
@@ -983,7 +1016,7 @@ public sealed partial class Plugin : IDalamudPlugin
 			ImGui.TextUnformatted(p.text);
 			ImGui.PopTextWrapPos();
 			ImGui.Spacing();
-			if (ShoutOk(p.text)) { if (ImGui.Button("Shout now")) { SendShout(p.text); ShoutDone(p); } ImGui.SameLine(); }
+			if (ShoutOk(p.text)) { if (ImGui.Button("Shout now" + ShoutCount(p.text))) { SendShout(p.text); ShoutDone(p); } ImGui.SameLine(); }
 			if (ImGui.Button("Copy text")) { Copy(p.text, "Shout"); ShoutDone(p); }
 			ImGui.SameLine();
 			if (ImGui.Button("Done")) ShoutDone(p);

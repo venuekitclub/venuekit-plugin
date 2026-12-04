@@ -419,10 +419,12 @@ public sealed partial class Plugin : IDalamudPlugin
 		catch (Exception e) { Services.Log.Warning("shout: " + e.Message); Services.Chat.Print("[Venuekit] The shout could not be sent – please copy it."); }
 	}
 	// only on your click; the messages of one shout go out one after the other (with their waits)
-	private static void SendShout(string text)
+	private static void SendShout(string text, bool echo = false)
 	{
 		if (!ShoutOk(text)) { Services.Chat.Print("[Venuekit] This shout can not be sent by the plugin – please copy it."); return; }
 		var parts = ShoutParts(text);
+		// preview: every message as /echo (only you see it)
+		if (echo) parts = parts.Select(p => ("/echo " + (p.msg.StartsWith("/") ? (p.msg.Split(' ', 2).ElementAtOrDefault(1) ?? "") : p.msg), p.wait)).ToList();
 		Task.Run(async () =>
 		{
 			foreach (var (msg, wait) in parts)
@@ -1001,6 +1003,47 @@ public sealed partial class Plugin : IDalamudPlugin
 		bool snd = _cfg.ShoutSound;
 		if (ImGui.Checkbox("Sound with the reminder", ref snd)) { _cfg.ShoutSound = snd; Save(); }
 		Wrapped(Muted, "Owners and heads plan the shouts on venuekit.club (Staff > Shouts). At the time you get a sound and a line in your chat – \"Shout now\" posts it. The plugin never sends anything by itself.");
+		DrawShoutTest();
+	}
+
+	// ---------- test: every shout you plan or get, filled in for now – shown only to you (/echo) ----------
+	private sealed class ShoutTest { public string text = "", note = ""; }
+	private List<ShoutTest>? _shTest;
+	private string _shTestVenue = "";
+	private void DrawShoutTest()
+	{
+		ImGui.Spacing();
+		ImGui.Separator();
+		ImGui.TextColored(Ice, "Test the shouts");
+		Link? l = Viewed ?? _cfg.Links.FirstOrDefault();
+		if (l == null) return;
+		if (_busy) ImGui.BeginDisabled();
+		if (ImGui.SmallButton(_shTest == null ? "Load the shouts to test##sht" : "Reload##sht"))
+			Run(async () =>
+			{
+				var r = await _api.Call("plugStaffShoutTest", l.Slug, l.Key);
+				var list = new List<ShoutTest>();
+				if (r.ValueKind == JsonValueKind.Array) foreach (var x in r.EnumerateArray()) list.Add(new ShoutTest { text = Str(x, "text"), note = Str(x, "note") });
+				await Services.Framework.RunOnFrameworkThread(() => { _shTest = list; _shTestVenue = l.Venue; });
+			});
+		if (_busy) ImGui.EndDisabled();
+		ImGui.SameLine();
+		ImGui.TextColored(Muted, "\"Preview\" shows a shout only to you (/echo) – with its waits, nothing goes to the chat.");
+		if (_shTest == null) return;
+		if (_shTest.Count == 0) { ImGui.TextColored(Muted, "No shouts planned" + (_cfg.Links.Count > 1 ? " at " + _shTestVenue : "") + "."); return; }
+		int n = 0;
+		foreach (var t in _shTest)
+		{
+			ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + WrapW);
+			ImGui.TextUnformatted(t.text);
+			if (t.note != "") ImGui.TextColored(Muted, t.note);
+			ImGui.PopTextWrapPos();
+			if (ImGui.SmallButton("Preview" + ShoutCount(t.text) + "##shp" + n)) SendShout(t.text, true);
+			ImGui.SameLine();
+			if (ImGui.SmallButton("Copy##shc" + n)) Copy(t.text, "Shout");
+			n++;
+			ImGui.Spacing();
+		}
 	}
 
 	private void DrawShoutPopup()

@@ -95,6 +95,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		public string logo = "";
 		public bool canPay, canAcc;
 		public MyPay? myPay;     // this week, when the venue lets staff keep their takings
+		public bool countGil = true;   // false: gil you receive is not counted (Plugin settings on venuekit.club)
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -572,6 +573,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		i.logo = Str(r, "logo");
 		i.canPay = Bool(r, "canPay");
 		i.canAcc = Bool(r, "canAcc");
+		if (r.TryGetProperty("countGil", out var cg) && cg.ValueKind == JsonValueKind.False) i.countGil = false;
 		if (r.TryGetProperty("myPay", out var mp) && mp.ValueKind == JsonValueKind.Object)
 			i.myPay = new MyPay { wage = Num(mp, "wage"), takings = Num(mp, "takings"), toPay = Num(mp, "toPay"), settled = Bool(mp, "settled"), currency = Str(mp, "currency") };
 		if (r.TryGetProperty("tabs", out var tb) && tb.ValueKind == JsonValueKind.Array) { i.tabs = new HashSet<string>(); foreach (var t in tb.EnumerateArray()) i.tabs.Add(t.GetString() ?? ""); }
@@ -1283,7 +1285,8 @@ public sealed partial class Plugin : IDalamudPlugin
 	{
 		string tipCat = TipCat(i);
 		string[] cats = i.income.Concat(new[] { "Ignore" }).ToArray();
-		Wrapped(Muted, $"Every trade in which you receive gil at the venue shows up here and counts as {IncomeCat(i)} – gil from your team (handovers) is set to Ignore. Change single trades below if needed. Only the totals per category go to Venuekit (accounting), no names.");
+		Wrapped(Muted, $"Every trade in which you receive gil at the venue shows up here and counts as {IncomeCat(i)} – change single trades below if needed. Only the totals per category go to Venuekit (accounting), no names.");
+		if (!i.countGil) { ImGui.TextColored(Muted, "Gil you receive is not counted at this venue (your area is not ticked under \"Gil received\" on venuekit.club → Plugin)."); return; }
 		if (l.IncomeNight != (i.night?.night ?? "") || l.Income.Count == 0) { ImGui.TextColored(Muted, "No gil received tonight yet."); return; }
 		int n = 0;
 		foreach (var e in l.Income.ToList())
@@ -1394,13 +1397,11 @@ public sealed partial class Plugin : IDalamudPlugin
 		if (i.income.Count == 0) { why("Payroll is not active at " + l.Venue + "."); return; }
 		if (i.night == null) { why(l.Venue + " is not open right now (opening hours on venuekit.club)."); return; }
 		if (l.IncomeNight != i.night.night) { l.IncomeNight = i.night.night; l.Income.Clear(); l.IncomeSent = ""; }
-		// gil from a team member (e.g. a bartender handing over the takings) is no new income – not counted, unless you change it
-		bool fromStaff = partner != "" && IsStaff(L(l), partner);
-		string cat = fromStaff ? "" : IncomeCat(i);
+		if (!i.countGil) return;   // the venue does not count gil you receive (e.g. Management collecting the takings) – venuekit.club → Plugin
+		string cat = IncomeCat(i);
 		l.Income.Add(new IncomeEntry { At = Now, Amount = amount, Partner = partner, Cat = cat });
 		Save();
-		Services.Chat.Print($"[Venuekit] {amount:N0} gil received" + (partner != "" ? $" from {partner}" : "") +
-			(fromStaff ? " – from your team (handover), not counted (/vk bar to change)." : cat != "" ? $" – counted as {cat} (/vk bar to change)." : "."));
+		Services.Chat.Print($"[Venuekit] {amount:N0} gil received" + (partner != "" ? $" from {partner}" : "") + (cat != "" ? $" – counted as {cat} (/vk bar to change)." : "."));
 	}
 
 	// send the totals when they changed (at most every 30 s)

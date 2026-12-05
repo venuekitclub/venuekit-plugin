@@ -65,7 +65,8 @@ public sealed partial class Plugin : IDalamudPlugin
 	private string _place = "", _placeLabel = "";
 	private string _myName = "", _myWorld = "";
 
-	private sealed class Night { public string night = ""; public long start, end; public string open = "", close = ""; }
+	private sealed class Night { public string night = ""; public long start, end, closeAt; public string open = "", close = ""; }
+	private sealed class MyPay { public double wage, takings, toPay; public bool settled; public string currency = ""; }
 	private sealed class Shift { public string area = "", pos = "", from = "", to = ""; }
 	private sealed class Shout { public string id = "", text = ""; public List<long> due = new(); }
 	private sealed class Drink { public string id = "", name = "", cat = "", note = ""; public List<string> ing = new(), items = new(); }
@@ -93,6 +94,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		public HashSet<string>? tabs;     // null = every tab (older server)
 		public string logo = "";
 		public bool canPay, canAcc;
+		public MyPay? myPay;     // this week, when the venue lets staff keep their takings
 	}
 
 	public Plugin(IDalamudPluginInterface pi)
@@ -537,7 +539,8 @@ public sealed partial class Plugin : IDalamudPlugin
 		if (r.TryGetProperty("places", out var pl) && pl.ValueKind == JsonValueKind.Array)
 			foreach (var p in pl.EnumerateArray()) i.places.Add((Str(p, "key"), Str(p, "label")));
 		if (r.TryGetProperty("night", out var n) && n.ValueKind == JsonValueKind.Object)
-			i.night = new Night { night = Str(n, "night"), start = n.GetProperty("start").GetInt64(), end = n.GetProperty("end").GetInt64(), open = Str(n, "open"), close = Str(n, "close") };
+			i.night = new Night { night = Str(n, "night"), start = n.GetProperty("start").GetInt64(), end = n.GetProperty("end").GetInt64(), open = Str(n, "open"), close = Str(n, "close"),
+				closeAt = n.TryGetProperty("closeAt", out var ca) && ca.ValueKind == JsonValueKind.Number ? ca.GetInt64() : 0 };
 		if (r.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Object)
 		{ i.count = c.GetProperty("guests").GetInt32(); i.countByPlugin = Bool(c, "plugin"); }
 		if (r.TryGetProperty("shifts", out var sh) && sh.ValueKind == JsonValueKind.Array)
@@ -569,6 +572,8 @@ public sealed partial class Plugin : IDalamudPlugin
 		i.logo = Str(r, "logo");
 		i.canPay = Bool(r, "canPay");
 		i.canAcc = Bool(r, "canAcc");
+		if (r.TryGetProperty("myPay", out var mp) && mp.ValueKind == JsonValueKind.Object)
+			i.myPay = new MyPay { wage = Num(mp, "wage"), takings = Num(mp, "takings"), toPay = Num(mp, "toPay"), settled = Bool(mp, "settled"), currency = Str(mp, "currency") };
 		if (r.TryGetProperty("tabs", out var tb) && tb.ValueKind == JsonValueKind.Array) { i.tabs = new HashSet<string>(); foreach (var t in tb.EnumerateArray()) i.tabs.Add(t.GetString() ?? ""); }
 		if (r.TryGetProperty("income", out var ic) && ic.ValueKind == JsonValueKind.Array) foreach (var c2 in ic.EnumerateArray()) i.income.Add(c2.GetString() ?? "");
 		if (r.TryGetProperty("incomeCat", out var icc) && icc.ValueKind == JsonValueKind.String) i.incomeCat = icc.GetString() ?? "";
@@ -676,6 +681,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		_ = Task.Run(async () => { try { await _api.Call("plugStaffUnlink", l.Slug, l.Key); } catch { } });
 	}
 
+	private static double Num(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0;
 	private static string Str(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
 	private static bool Bool(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
 
@@ -1309,6 +1315,17 @@ public sealed partial class Plugin : IDalamudPlugin
 		var t = IncomeTotals(l, i);
 		ImGui.Spacing();
 		ImGui.TextColored(Good, "Tonight: " + (t.Count == 0 ? "nothing" : string.Join(" · ", t.Select(kv => $"{kv.Key} {kv.Value:N0}"))));
+		// the venue lets staff keep their takings: what is left after the wage (from the website's payroll, this week)
+		var mp = i.myPay;
+		if (mp != null)
+		{
+			ImGui.Spacing();
+			if (mp.settled) ImGui.TextColored(Good, "Your pay this week is settled.");
+			else if (Math.Round(mp.toPay) < 0) ImGui.TextColored(Fire, $"After your wage: give {Gil(-mp.toPay, mp.currency)} to the venue");
+			else if (Math.Round(mp.toPay) > 0) ImGui.TextColored(Fire, $"After your takings: the venue still pays you {Gil(mp.toPay, mp.currency)}");
+			else ImGui.TextColored(Good, "Your wage and takings are even – nothing to give.");
+			Wrapped(Muted, $"This week: wage {Gil(mp.wage, mp.currency)} · takings {Gil(mp.takings, mp.currency)} (tips stay with you). Updates every few minutes.");
+		}
 	}
 
 	private Dictionary<string, long> IncomeTotals(Link l, Info i)
@@ -1437,7 +1454,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		if (i.night != null)
 		{
 			ImGui.Spacing();
-			long close = i.night.end;
+			long close = i.night.closeAt > 0 ? i.night.closeAt : i.night.end;
 			ImGui.TextColored(Muted, now < close ? $"Closing at {Clock(close)} (in {Mins(close - now)})" : "Closing time has passed.");
 		}
 	}

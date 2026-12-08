@@ -341,11 +341,11 @@ public sealed partial class Plugin
 		if (FxN(0.15f) > 0) FxEmbers(At(Rf() * total).P, 1, C, 55);
 	}
 
-	// ✨ Nova: pick the element board (venuekit.club sdBoardSet)
+	// ✨ Blaze + Nova: pick the element board (venuekit.club sdBoardSet; the server sends "nova" = may pick a board)
 	private void DrawBoardPicker()
 	{
 		if (_sd == null || !_sd.Nova) return;
-		ImGui.TextColored(new Vector4(0.79f, 0.61f, 1f, 1f), "Your Nova board:");
+		ImGui.TextColored(new Vector4(0.79f, 0.61f, 1f, 1f), "Your element board:");
 		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
 		{
 			ImGui.SameLine();

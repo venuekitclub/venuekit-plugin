@@ -15,6 +15,7 @@ public sealed partial class Plugin
 	{
 		["electricity"] = new FxEl { Core = new(1, 1, 1, 1), Glow = new(0.5f, 0.86f, 1f, 1), Glow2 = new(0.7f, 0.55f, 1f, 1),
 			Spark = new[] { new Vector4(1, 1, 1, 1), new Vector4(0.75f, 0.95f, 1, 1), new Vector4(0.5f, 0.86f, 1, 1), new Vector4(0.79f, 0.66f, 1, 1) } },
+		["moon"] = new FxEl { Core = Hex("#f2f6ff"), Glow = Hex("#9fb8ff"), Glow2 = Hex("#5a6bff"), Spark = new[] { Hex("#ffffff"), Hex("#dfe7ff"), Hex("#9fb8ff"), Hex("#c9b8ff") } },
 		["sun"] = new FxEl { Core = Hex("#fffbe6"), Glow = Hex("#ffd23a"), Glow2 = Hex("#ff8a2a"), Spark = new[] { Hex("#ffffff"), Hex("#fff2a0"), Hex("#ffd23a"), Hex("#ffb347") } },
 		["nature"] = new FxEl { Core = Hex("#eaffd6"), Glow = Hex("#8dff4f"), Glow2 = Hex("#3fcf5a"), Dark = Hex("#1f6b34"), Spark = new[] { Hex("#d8ffb0"), Hex("#8dff4f"), Hex("#4fe06d"), Hex("#fff2a0") },
 			Leaf = new[] { Hex("#5fd35a"), Hex("#8dff4f"), Hex("#3fae4a"), Hex("#b6f070") }, Petal = new[] { Hex("#ffb3d9"), Hex("#ff8fc8"), Hex("#ffd1e8") } },
@@ -96,7 +97,7 @@ public sealed partial class Plugin
 			string el = card?.El ?? "";
 			if (!fx || !FxEls.ContainsKey(el)) { i++; continue; }
 			double d = i * 0.55;
-			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" || el == "water" || el == "nature" || el == "sun" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
+			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" || el == "water" || el == "nature" || el == "sun" || el == "moon" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
 			int j = 0;
 			foreach (var x in ev.Where(x => x.SpFrom == e.L))
 				_fx.Add(new FxItem { K = "splash", L = e.L, T = x.SpTo, Row = x.SpTs == "A" ? "me" : "opp", El = x.SpEl != "" ? x.SpEl : el, At = now + d + 0.32 + j++ * 0.12, Dur = 0.7 });
@@ -153,6 +154,34 @@ public sealed partial class Plugin
 					float q = (float)((t - f.BoomAt) / (f.Dur * 0.62));
 					FxShock(dl, bc, bw * (f.Strong ? 1.15f : 0.9f), q, C);
 					if (f.Strong && q < 0.18f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(1, 0.69f, 0.44f, (0.18f - q) * 1.3f)));
+				}
+			}
+			else if ((f.K == "strike" || f.K == "splash") && f.El == "moon")
+			{   // 🌙 a glowing crescent spins into the card with a silver trail, crescent burst + stars on impact
+				bool sp = f.K == "splash";
+				if (!_fxRects.TryGetValue((f.L, sp ? f.Row : f.From), out var a) || !_fxRects.TryGetValue((sp ? f.T : f.L, sp ? f.Row : f.To), out var b)) continue;
+				Vector2 ac = (a.Min + a.Max) / 2, bc = (b.Min + b.Max) / 2; float bw = b.Max.X - b.Min.X, ah = a.Max.Y - a.Min.Y;
+				float tr = sp ? 0.45f : 0.4f, R = bw * (sp ? 0.09f : f.Strong ? 0.17f : 0.13f), bend = (f.L % 2 == 1 ? 1 : -1) * bw * 0.45f;
+				var m = (ac + bc) / 2 + new Vector2(sp ? 0 : bend, sp ? -ah * 0.35f : 0);
+				Vector2 Pos(float q) { float u = 1 - q; return u * u * ac + 2 * u * q * m + q * q * bc; }
+				float k = Math.Min(1, p / tr), e = k * k * (3 - 2 * k);
+				if (k < 1)
+				{
+					for (int i = 16; i >= 1; i--) { var pp = Pos(Math.Max(0, e - i * 0.022f)); float s = R * 1.3f * (1 - i / 18f); dl.AddCircleFilled(pp, s * 0.6f, Fc(i % 2 == 1 ? C.Glow : C.Spark[3], (1 - i / 16f) * 0.35f)); }
+					var h = Pos(e); FxCrescent(dl, h, R, (float)(t * 14), C, 1);
+					if (FxN(0.5f) > 0) FxDust(h, C);
+				}
+				if (k >= 1 && !f.Fired)
+				{
+					f.Fired = true; f.BoomAt = t; FxStars(bc, sp ? 6 : f.Strong ? 16 : 11, C, sp ? 120 : 200); FxSparks(bc, sp ? 12 : 26, C, 260, 0.6f);
+					for (int i = 0; i < 8; i++) FxDust(bc + new Vector2((Rf() - 0.5f) * bw * 0.7f, -(b.Max.Y - b.Min.Y) * 0.2f + Rf() * (b.Max.Y - b.Min.Y) * 0.2f), C);
+					_fxFlash[(sp ? f.T : f.L, sp ? f.Row : f.To)] = t;
+				}
+				if (f.Fired)
+				{
+					float q = (float)((t - f.BoomAt) / (f.Dur * (1 - tr)));
+					if (q < 1) { for (int i = 0; i < 4; i++) FxCrescent(dl, bc, bw * (sp ? 0.25f : 0.38f) * (0.4f + q * (0.9f + i * 0.1f)), i * MathF.PI / 2 + q * 2, C, (1 - q) * 0.55f); FxGlowBall(dl, bc, bw * 0.42f * (1 - q * 0.4f), C, (1 - q) * 0.9f); }
+					if (f.Strong && !sp && q < 0.16f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(0.87f, 0.9f, 1, (0.16f - q) * 1.4f)));
 				}
 			}
 			else if ((f.K == "strike" || f.K == "splash") && f.El == "sun")
@@ -305,6 +334,12 @@ public sealed partial class Plugin
 				dl.AddCircleFilled(q.P, R * 0.3f, Fc(q.Pal[ci], al * 0.8f));
 				continue;
 			}
+			if (q.K == "twinkle")
+			{   // a star flashing up with light rays
+				q.V *= 0.94f; float s = MathF.Sin(a * MathF.PI);
+				FxTwinkle(dl, q.P, q.R * s, FxEls["moon"], s, q.Col);
+				continue;
+			}
 			if (q.K == "leaf")
 			{   // a leaf / petal fluttering down
 				q.V.X += (float)Math.Sin((q.Age + q.Ph) * 6) * 80 * dt; q.Rot += q.Vr * dt;
@@ -348,6 +383,7 @@ public sealed partial class Plugin
 		if (el == "water") { FxBoardWater(dl, B, top, C, t); return; }
 		if (el == "nature") { FxBoardNature(dl, B, top, C, t); return; }
 		if (el == "sun") { FxBoardSun(dl, B, top, C, t); return; }
+		if (el == "moon") { FxBoardMoon(dl, B, top, C, t); return; }
 		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, y0 = top ? B.Min.Y - pad : ym, y1 = top ? ym : B.Max.Y + pad;
 		var edge = top ? new[] { new Vector2(x0, ym), new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x1, ym) } : new[] { new Vector2(x0, ym), new Vector2(x0, y1), new Vector2(x1, y1), new Vector2(x1, ym) };
 		var seg = new float[3]; float total = 0;
@@ -452,6 +488,53 @@ public sealed partial class Plugin
 			FxFlame(p, new Vector2(n.X * 22 + (Rf() - 0.5f) * 12, n.Y * 14 - 18 - Rf() * 34), 3.5f + Rf() * 3.5f, low ? 0.25f + Rf() * 0.15f : 0.35f + Rf() * 0.3f, C);
 		}
 		if (FxN(0.15f) > 0) FxEmbers(At(Rf() * total).P, 1, C, 55);
+	}
+
+	// ---------- 🌙 moon (website SdFx.html – same numbers) ----------
+	// a crescent (bulging to the left before rotation)
+	private static void FxCrescent(ImDrawListPtr dl, Vector2 c, float R, float rot, FxEl C, float a)
+	{
+		void Shape(float s, Vector4 col, float al)
+		{
+			const int n = 14; Vector2 ax = new(MathF.Cos(rot), MathF.Sin(rot)), ay = new(-ax.Y, ax.X);
+			for (int i = 0; i < n; i++)
+			{
+				float a0 = -MathF.PI / 2 - MathF.PI * i / n, a1 = -MathF.PI / 2 - MathF.PI * (i + 1) / n;   // outer: top → left → bottom
+				Vector2 o0 = c + (ax * MathF.Cos(a0) + ay * MathF.Sin(a0)) * R * s, o1 = c + (ax * MathF.Cos(a1) + ay * MathF.Sin(a1)) * R * s;
+				Vector2 i0 = c + (ax * MathF.Cos(a0) * 0.42f + ay * MathF.Sin(a0)) * R * s, i1 = c + (ax * MathF.Cos(a1) * 0.42f + ay * MathF.Sin(a1)) * R * s;
+				dl.AddQuadFilled(o0, o1, i1, i0, Fc(col, al));
+			}
+		}
+		Shape(1.35f, C.Glow2, a * 0.25f); Shape(1.12f, C.Glow, a * 0.55f); Shape(1, C.Core, a);
+	}
+	private static void FxTwinkle(ImDrawListPtr dl, Vector2 c, float len, FxEl C, float a, Vector4? col = null)
+	{
+		var cc = col ?? C.Glow; float w = Math.Max(1, len * 0.12f);
+		dl.AddLine(c - new Vector2(len, 0), c + new Vector2(len, 0), Fc(cc, a * 0.5f), w); dl.AddLine(c - new Vector2(0, len), c + new Vector2(0, len), Fc(cc, a * 0.5f), w);
+		dl.AddLine(c - new Vector2(len * 0.5f, 0), c + new Vector2(len * 0.5f, 0), Fc(new Vector4(1, 1, 1, 1), a), w); dl.AddLine(c - new Vector2(0, len * 0.5f), c + new Vector2(0, len * 0.5f), Fc(new Vector4(1, 1, 1, 1), a), w);
+		dl.AddCircleFilled(c, len * 0.5f, Fc(cc, a * 0.25f)); dl.AddCircleFilled(c, len * 0.18f, Fc(new Vector4(1, 1, 1, 1), a));
+	}
+	private void FxStars(Vector2 p, int n, FxEl C, float speed)
+	{
+		for (int i = 0; i < n; i++) { double ang = FxRnd.NextDouble() * Math.PI * 2; float v = speed * (0.3f + Rf() * 0.8f); _fxParts.Add(new FxPart { K = "twinkle", P = p, V = new Vector2((float)Math.Cos(ang) * v, (float)Math.Sin(ang) * v), Life = 0.6f + Rf() * 0.5f, G = 0, R = 4 + Rf() * 6, Col = C.Spark[i % C.Spark.Length] }); }
+	}
+	private void FxDust(Vector2 p, FxEl C) => _fxParts.Add(new FxPart { K = "pollen", P = p, V = new Vector2((Rf() - 0.5f) * 10, 6 + Rf() * 10), Life = 1.6f + Rf() * 1.2f, G = 8, R = 0.9f + Rf() * 1.2f, Ph = Rf() * 6, Col = C.Spark[1] });
+	// 🌙 Moon board: silver moonlight on the edge, stars twinkling along it, a small crescent gliding, moon dust
+	private void FxBoardMoon(ImDrawListPtr dl, (Vector2 Min, Vector2 Max) B, bool top, FxEl C, double t)
+	{
+		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, yE = top ? B.Min.Y - pad : B.Max.Y + pad;
+		var edge = new[] { new Vector2(x0, ym), new Vector2(x0, yE), new Vector2(x1, yE), new Vector2(x1, ym) };
+		var nrm = new[] { new Vector2(-1, 0), new Vector2(0, top ? -1 : 1), new Vector2(1, 0) };
+		var seg = new float[3]; float total = 0;
+		for (int i = 0; i < 3; i++) { seg[i] = Vector2.Distance(edge[i], edge[i + 1]); total += seg[i]; }
+		(Vector2 P, Vector2 N) At(float d) { d = ((d % total) + total) % total; for (int i = 0; i < 3; i++) { if (d <= seg[i]) return (Vector2.Lerp(edge[i], edge[i + 1], d / Math.Max(1, seg[i])), nrm[i]); d -= seg[i]; } return (edge[3], nrm[2]); }
+		float pulse = 0.6f + 0.4f * (float)Math.Sin(t * 0.9 + (top ? 0 : 1.6));
+		var el4 = edge.ToList();
+		FxLine(dl, el4, Fc(C.Glow2, 0.09f * pulse), 16); FxLine(dl, el4, Fc(C.Glow, 0.16f * pulse), 8); FxLine(dl, el4, Fc(C.Glow, 0.7f), 2.2f); FxLine(dl, el4, Fc(C.Core, 0.9f), 0.9f);
+		int k = 0;
+		for (float d = 18; d < total; d += 34, k++) { var (p, n) = At(d); float tw = MathF.Pow(Math.Max(0, (float)Math.Sin(t * (1.3 + (k % 5) * 0.35) + k * 1.7)), 4); if (tw > 0.02f) FxTwinkle(dl, p + n * 5, 3 + 7 * tw, C, tw); }
+		var (mp, mn) = At((float)(t * 22 + (top ? 0 : total / 2))); FxCrescent(dl, mp + mn * 2, 7, -0.5f + (float)Math.Sin(t * 0.6) * 0.2f, C, 0.95f);
+		if (FxN(0.14f) > 0) { var (p, n) = At(Rf() * total); FxDust(p + n * 4, C); }
 	}
 
 	// ---------- ☀️ sun (website SdFx.html – same numbers) ----------
@@ -633,7 +716,7 @@ public sealed partial class Plugin
 	{
 		if (_sd == null || !_sd.Nova) return;
 		ImGui.TextColored(new Vector4(0.79f, 0.61f, 1f, 1f), "Your element board:");
-		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire"), ("water", "Water"), ("nature", "Nature"), ("sun", "Sun") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
+		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire"), ("water", "Water"), ("nature", "Nature"), ("sun", "Sun"), ("moon", "Moon") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
 		{
 			ImGui.SameLine();
 			bool on = _sd.Board == id;

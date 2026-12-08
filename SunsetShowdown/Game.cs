@@ -16,9 +16,8 @@ namespace SunsetShowdown;
 // Sunset Showdown – the card game in the plugin.
 //  • challenge: right-click a player → "Challenge to Sunset Showdown" (or your target), browser players via your album link
 //  • the match runs on venuekit.club (same rules as the website) – the plugin only shows it and sends your moves
-//  • rolls: the "Roll" button types /random <max> for you (only when you click it); the plugin reads the chat line.
-//    Your own roll is sent as "mine", other players' rolls only as a salted hash of their name and only when the
-//    max fits the lane of your opponent – names never leave your PC.
+//  • rolls: venuekit.club rolls for both players – the rolls show in the match chat (no /random in the game chat).
+//  • match chat: only the two players; you send a message only with Enter or the Send button.
 public sealed partial class Plugin
 {
 	private SdData? _sd;
@@ -52,7 +51,6 @@ public sealed partial class Plugin
 	{
 		Services.ContextMenu.OnMenuOpened += OnMenu;
 		Services.Framework.Update += OnUpdate;
-		Services.Chat.ChatMessage += OnChat;
 	}
 	private void GameStop()
 	{
@@ -118,8 +116,8 @@ public sealed partial class Plugin
 
 	private void OpenGame(string id)
 	{
-		_gameId = id; _game = null; _skPick = -1; _pickFor = "";
-		_gameAt = DateTime.MinValue;
+		_gameId = id; _game = null; _skPick = -1; _pickFor = ""; _chatIn = ""; _chatSeen = -1;
+		_gameAt = DateTime.MinValue; _gameDoneAt = DateTime.UtcNow;
 	}
 
 	// one move, then show the new state
@@ -161,7 +159,9 @@ public sealed partial class Plugin
 			if (!Connected || me == null) return;
 			var now = DateTime.UtcNow;
 			if (!_polling && now >= _pollAt) Poll();
-			if (_gameId != "" && (_open || _fast) && (_game == null || _game.Status != "done") && now - _gameAt > TimeSpan.FromSeconds(_fast || _open ? 2 : 10)) RefreshGame();
+			bool chatLive = _game != null && _game.Status == "done" && !_game.Ai && _open && (now - _gameDoneAt).TotalMinutes < 15;   // after the end the chat stays live a while ("gg")
+			if (_game != null && _game.Status != "done") _gameDoneAt = now;
+			if (_gameId != "" && (_open || _fast) && (_game == null || _game.Status != "done" || chatLive) && now - _gameAt > TimeSpan.FromSeconds(_fast || _open ? 2 : 10)) RefreshGame();
 		}
 		catch (Exception e) { Services.Log.Info("update: " + e.Message); }
 	}
@@ -219,7 +219,6 @@ public sealed partial class Plugin
 			_reqKey = reqKey;
 			if (_gameId != reqId) OpenGame(reqId);
 			if (!_open) { _open = true; _tab = 2; }
-			Services.Chat.Print($"[Sunset Showdown] Your roll: /random {reqMax}");
 			try { UIGlobals.PlayChatSoundEffect(2); } catch { }
 		}
 		if (reqKey == "") _reqKey = "";
@@ -249,7 +248,7 @@ public sealed partial class Plugin
 		ImGui.TextColored(Fire, from);
 		ImGui.SameLine(0, 4);
 		ImGui.TextUnformatted("challenges you to Sunset Showdown!");
-		ImGui.TextColored(Muted, "Pick 3 cards and fight lane by lane with /random.");
+		ImGui.TextColored(Muted, "Pick 3 cards and fight lane by lane – venuekit.club rolls for both of you.");
 		if (_invites.Count > 1) ImGui.TextColored(Muted, $"+{_invites.Count - 1} more challenge{(_invites.Count == 2 ? "" : "s")} waiting");
 		ImGui.Spacing();
 		ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.2f, 0.55f, 0.3f, 1));
@@ -555,7 +554,7 @@ public sealed partial class Plugin
 		if (g != null)
 		{
 			ImGui.SameLine();
-			ImGui.TextColored(Muted, $"·  Round {g.Round}  ·  vs {g.OppName}" + (g.Mode == "game" ? "  ·  in-game rolls" : "") + (g.Moon == "new" ? "  ·  New moon" : g.Moon == "full" ? "  ·  Full moon" : ""));
+			ImGui.TextColored(Muted, $"·  Round {g.Round}  ·  vs {g.OppName}" + (g.Moon == "new" ? "  ·  New moon" : g.Moon == "full" ? "  ·  Full moon" : ""));
 		}
 		ImGui.SameLine();
 		if (ImGui.SmallButton("Back to the list")) { _gameId = ""; _game = null; _sd = null; return; }
@@ -574,6 +573,18 @@ public sealed partial class Plugin
 		}
 		Status();
 		if (g == null) { ImGui.TextColored(Muted, "Loading the match..."); return; }
+		// the match chat is always open: on the right (wide window) or at the bottom
+		float full = ImGui.GetContentRegionAvail().X, chatW = full >= 760 ? 290 : 0;
+		if (chatW > 0) ImGui.BeginChild("##sdmain", new Vector2(full - chatW - 8, 0));
+		else ImGui.BeginChild("##sdmain", new Vector2(0, Math.Max(200, ImGui.GetContentRegionAvail().Y - 190)));
+		DrawGameMain(g);
+		ImGui.EndChild();
+		if (chatW > 0) ImGui.SameLine(0, 8);
+		DrawMatchChat(g, chatW > 0 ? new Vector2(chatW, 0) : new Vector2(0, 0));
+	}
+
+	private void DrawGameMain(Game g)
+	{
 		if (g.Status == "pick")
 		{
 			ImGui.Spacing();
@@ -790,7 +801,7 @@ public sealed partial class Plugin
 					ImGui.SameLine();
 					if (ImGui.SmallButton((g.Sw == null ? "[x] " : "") + "No switch##sw-")) Move("sdSwitch", -1, -1);
 					ImGui.TextColored(Muted, "A switch costs a turn: both cards still fight in their old lanes this round, but only take damage. They trade places at the end of the round.");
-					if (ImGui.Button(g.Mode == "game" ? "Fight! (you roll in-game, lane by lane)" : "Fight!", new Vector2(320, 34)) && !_busy) Move("sdRoll");
+					if (ImGui.Button("Fight!", new Vector2(320, 34)) && !_busy) Move("sdRoll");
 					break;
 				}
 			case "wait-plan": ImGui.TextColored(Muted, $"{g.OppName} is planning..."); break;
@@ -800,15 +811,79 @@ public sealed partial class Plugin
 				break;
 			case "wait-react": ImGui.TextColored(Muted, $"{g.OppName} may react..."); break;
 			default:
-				if (g.Waiting)
-				{
-					ImGui.TextColored(Ice, $"Lane {g.Lane + 1}: your roll!");
-					if (ImGui.Button($"Roll /random {g.Max}", new Vector2(320, 40))) SendRandom(g.Max);
-					ImGui.TextColored(Muted, $"The button types /random {g.Max} in the chat for you – or type it yourself.");
-				}
-				else ImGui.TextColored(Muted, $"Lane {g.Lane + 1}: waiting for {g.OppName} to roll...");
+				ImGui.TextColored(Muted, $"Lane {g.Lane + 1}: rolling...");
 				break;
 		}
+	}
+
+	// ====================== MATCH CHAT ======================
+	// only the two players; the server's rolls show here like /random. Sending only with Enter or the button.
+	private string _chatIn = "";
+	private int _chatSeen = -1;
+	private bool _chatBusy;
+	private DateTime _gameDoneAt = DateTime.UtcNow;
+
+	private void DrawMatchChat(Game g, Vector2 size)
+	{
+		ImGui.BeginChild("##sdchat", size);
+		ImGui.TextColored(Fire, "Match chat");
+		float inputH = g.Ai ? ImGui.GetTextLineHeightWithSpacing() : ImGui.GetFrameHeightWithSpacing() + 4;
+		ImGui.BeginChild("##sdmsgs", new Vector2(0, -inputH));
+		bool atEnd = ImGui.GetScrollY() >= ImGui.GetScrollMaxY() - 20;
+		ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
+		if (g.Chat.Count == 0) ImGui.TextColored(Muted, g.Ai ? "No rolls yet." : $"No messages yet – say hi to {g.OppName}!");
+		foreach (var x in g.Chat)
+		{
+			string tm = DateTimeOffset.FromUnixTimeSeconds(x.T).ToLocalTime().ToString("HH:mm");
+			bool me = x.From == "me";
+			var nameCol = me ? Ice : Fire;
+			ImGui.TextColored(Muted, tm);
+			ImGui.SameLine(0, 5);
+			if (x.Sys == "roll")
+			{
+				ImGui.TextColored(nameCol, (me ? g.MeName : g.OppName));
+				ImGui.SameLine(0, 4);
+				ImGui.TextUnformatted($"rolls {x.Roll}");
+				ImGui.SameLine(0, 4);
+				ImGui.TextColored(Muted, $"(1–{x.Max}) · Lane {x.Lane}" + (x.Rr ? " · re-roll" : ""));
+			}
+			else
+			{
+				ImGui.TextColored(nameCol, (me ? g.MeName : g.OppName) + ":");
+				ImGui.SameLine(0, 4);
+				ImGui.TextWrapped(x.M);
+			}
+		}
+		ImGui.PopTextWrapPos();
+		if (g.Chat.Count != _chatSeen) { if (atEnd || _chatSeen < 0 || (g.Chat.Count > 0 && g.Chat[^1].From == "me")) ImGui.SetScrollHereY(1f); _chatSeen = g.Chat.Count; }
+		ImGui.EndChild();
+		if (g.Ai) ImGui.TextColored(Muted, "The rolls show up here.");
+		else
+		{
+			ImGui.SetNextItemWidth(Math.Max(60, ImGui.GetContentRegionAvail().X - 60));
+			bool enter = ImGui.InputTextWithHint("##sdchatin", "Say something nice...", ref _chatIn, 200, ImGuiInputTextFlags.EnterReturnsTrue);
+			ImGui.SameLine();
+			if ((ImGui.Button("Send") || enter) && !_chatBusy && _chatIn.Trim() != "") { SendChat(g.Id, _chatIn.Trim()); ImGui.SetKeyboardFocusHere(-1); }
+		}
+		ImGui.EndChild();
+	}
+
+	private void SendChat(string id, string text)
+	{
+		_chatBusy = true;
+		string key = _cfg.Key;
+		_ = Task.Run(async () =>
+		{
+			try
+			{
+				var r = await _api.Call("sdpCall", key, "sdChat", new object?[] { id, text });
+				var list = Game.ChatList(r);
+				await Services.Framework.RunOnFrameworkThread(() => { _chatIn = ""; if (_game != null && _game.Id == id) _game.Chat = list; });
+			}
+			catch (Api.ApiException e) when (e.Auth) { await Services.Framework.RunOnFrameworkThread(() => Dropped(e.Message)); }
+			catch (Exception e) { Services.Chat.Print("[Sunset Showdown] " + e.Message); }
+			finally { _chatBusy = false; }
+		});
 	}
 
 	// Nova supporters: sparks around "You won!" (a few seconds after the end)

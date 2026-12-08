@@ -58,6 +58,13 @@ internal sealed class Ev
 	}
 }
 
+// one line of the match chat: a message or a roll of the server (gs/Showdown.js sdChatOut_)
+internal sealed class ChatMsg
+{
+	public long T; public string From = "", M = "", Sys = "", Who = "";
+	public int Roll, Max, Lane; public bool Rr;
+}
+
 internal sealed class Game
 {
 	public string Id = "", Mode = "", Status = "", Phase = "", MeName = "", OppName = "", Winner = "", GaveUp = "", Declined = "", Moon = "";
@@ -70,6 +77,7 @@ internal sealed class Game
 	public Dictionary<int, int> Plan = new();
 	public List<Fighter?> Mine = new(), Theirs = new();
 	public List<Ev> Cur = new(), Last = new(), Log = new();
+	public List<ChatMsg> Chat = new();
 
 	public static Game Parse(JsonElement r)
 	{
@@ -97,7 +105,17 @@ internal sealed class Game
 			g.RollMe = NInt(ro, "me"); g.RollOpp = NInt(ro, "opp"); g.EffMe = NInt(ro, "meEff"); g.EffOpp = NInt(ro, "oppEff");
 		}
 		g.Cur = Ev.List(r, "cur"); g.Last = Ev.List(r, "last"); g.Log = Ev.List(r, "log");
+		g.Chat = ChatList(r);
 		return g;
+	}
+	public static List<ChatMsg> ChatList(JsonElement r)
+	{
+		var l = new List<ChatMsg>();
+		if (r.TryGetProperty("chat", out var ch) && ch.ValueKind == JsonValueKind.Array)
+			foreach (var x in ch.EnumerateArray())
+				if (x.ValueKind == JsonValueKind.Object)
+					l.Add(new ChatMsg { T = J.Int(x, "t"), From = J.Str(x, "from"), M = J.Str(x, "m"), Sys = J.Str(x, "sys"), Who = J.Str(x, "who"), Roll = J.Int(x, "roll"), Max = J.Int(x, "max"), Lane = J.Int(x, "lane"), Rr = J.Truthy(x, "rr") });
+		return l;
 	}
 	private static int[]? Pair(JsonElement r, string k)
 	{

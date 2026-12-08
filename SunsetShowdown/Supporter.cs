@@ -84,31 +84,49 @@ internal static class SupDraw
 		Colored(name, sup, fallback, time);
 	}
 
-	// Venuekit team: shield with a crown in the person's own colours
+	// Venuekit team: the Venuekit logo in the person's own colours, with a shimmer running over it (website: SupportRender vkLogoSvg)
 	public static void Team(Sup sup, double time)
 	{
 		float s = ImGui.GetTextLineHeight();
-		ImGui.Dummy(new Vector2(s, s));
+		ImGui.Dummy(new Vector2(s * 1.04f, s));
 		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Venuekit · " + sup.Vk);
 		var dl = ImGui.GetWindowDrawList();
-		Vector2 a = ImGui.GetItemRectMin(), c = (a + ImGui.GetItemRectMax()) / 2;
-		float r = s * 0.5f;
-		Vector4 c1 = sup.C1 ?? Ice, c2 = sup.C2 ?? Lilac;
-		float p = 0.5f + 0.5f * (float)Math.Sin(time * 2);
-		dl.AddCircleFilled(c, r * 1.15f, U(new Vector4(c1.X, c1.Y, c1.Z, 0.12f + 0.1f * p)));
-		// shield
-		Vector2[] sh = { c + new Vector2(0, -r * 0.95f), c + new Vector2(r * 0.8f, -r * 0.6f), c + new Vector2(r * 0.8f, r * 0.05f), c + new Vector2(0, r * 0.95f), c + new Vector2(-r * 0.8f, r * 0.05f), c + new Vector2(-r * 0.8f, -r * 0.6f) };
-		for (int i = 0; i < sh.Length; i++) dl.AddTriangleFilled(c, sh[i], sh[(i + 1) % sh.Length], U(new Vector4(0.07f, 0.05f, 0.11f, 1)));
-		for (int i = 0; i < sh.Length; i++) dl.AddLine(sh[i], sh[(i + 1) % sh.Length], U(Mix(c1, c2, (float)i / sh.Length)), Math.Max(1.1f, s * 0.07f));
-		// crown
-		Vector2 b0 = c + new Vector2(-r * 0.48f, r * 0.32f), b1 = c + new Vector2(r * 0.48f, r * 0.32f);
-		Vector2 t0 = c + new Vector2(-r * 0.55f, -r * 0.3f), t1 = c + new Vector2(0, -r * 0.48f), t2 = c + new Vector2(r * 0.55f, -r * 0.3f), m0 = c + new Vector2(-r * 0.24f, -r * 0.02f), m1 = c + new Vector2(r * 0.24f, -r * 0.02f);
-		uint cc = U(Mix(c1, c2, p));
-		dl.AddTriangleFilled(b0, b1, c + new Vector2(0, -r * 0.05f), cc);
-		dl.AddTriangleFilled(b0, t0, m0, cc); dl.AddTriangleFilled(b0, m0, c + new Vector2(0, r * 0.32f), cc);
-		dl.AddTriangleFilled(m0, t1, m1, cc); dl.AddTriangleFilled(b1, m1, t2, cc); dl.AddTriangleFilled(b1, c + new Vector2(0, r * 0.32f), m1, cc);
-		dl.AddCircleFilled(t1, r * 0.1f, U(new Vector4(1, 1, 1, 0.95f)));
+		Vector2 a = ImGui.GetItemRectMin();
+		Logo(dl, a, s, sup.C1 ?? Ice, sup.C2 ?? Lilac, time);
 		ImGui.SameLine(0, s * 0.3f);
+	}
+
+	// the logo in a box of size s (100 × 96 units), c1 → c2 from top-left to bottom-right
+	public static void Logo(ImDrawListPtr dl, Vector2 a, float s, Vector4 c1, Vector4 c2, double time)
+	{
+		float k = s / 100f;
+		Vector2 P(float x, float y) => a + new Vector2(x, y + 2) * k;
+		Vector4 G(float x, float y) => Mix(c1, c2, Math.Clamp((x + y) / 196f, 0, 1));
+		// the shimmer: a bright band moving from left to right every 3.2 s
+		float sx = (float)((time % 3.2) / 3.2 * 1.8 - 0.4) * 130f - 20f;
+		Vector4 Sh(float x, float y) { float d = Math.Abs((x + y * 0.6f) - sx) / 18f; float w = Math.Max(0, 1 - d); return Mix(G(x, y), new Vector4(1, 1, 1, 1), w * 0.85f); }
+		uint C(float x, float y, float al = 1) { var v = Sh(x, y); return U(new Vector4(v.X, v.Y, v.Z, al)); }
+		float th = Math.Max(1.2f, 7.5f * k);
+		// glow
+		dl.AddCircleFilled(P(50, 48), 52 * k, U(new Vector4(c1.X, c1.Y, c1.Z, 0.10f + 0.05f * (float)Math.Sin(time * 2))));
+		// light cones
+		dl.AddTriangleFilled(P(27, 25), P(15, 50), P(39, 50), C(27, 40, 0.3f));
+		dl.AddTriangleFilled(P(50, 17.5f), P(35, 44), P(65, 44), C(50, 34, 0.3f));
+		dl.AddTriangleFilled(P(73, 25), P(61, 50), P(85, 50), C(73, 40, 0.3f));
+		// roof (hexagon top)
+		dl.AddLine(P(6, 47), P(6, 23), C(6, 35), th);
+		dl.AddLine(P(6, 23), P(50, 4.5f), C(28, 14), th);
+		dl.AddLine(P(50, 4.5f), P(94, 23), C(72, 14), th);
+		dl.AddLine(P(94, 23), P(94, 47), C(94, 35), th);
+		dl.AddCircleFilled(P(6, 23), th * 0.5f, C(6, 23)); dl.AddCircleFilled(P(50, 4.5f), th * 0.5f, C(50, 4.5f)); dl.AddCircleFilled(P(94, 23), th * 0.5f, C(94, 23));
+		// V
+		dl.AddQuadFilled(P(2.5f, 50), P(22, 50), P(50, 82.5f), P(40.5f, 93), C(25, 68));
+		dl.AddQuadFilled(P(50, 82.5f), P(78, 50), P(97.5f, 50), P(59.5f, 93), C(75, 68));
+		dl.AddTriangleFilled(P(40.5f, 93), P(50, 82.5f), P(59.5f, 93), C(50, 90));
+		// spotlights + equalizer bars
+		dl.AddCircleFilled(P(27, 25), 4.2f * k, C(27, 25)); dl.AddCircleFilled(P(50, 17.5f), 4.6f * k, C(50, 17.5f)); dl.AddCircleFilled(P(73, 25), 4.2f * k, C(73, 25));
+		foreach (var (bx, by) in new[] { (30f, 45f), (38f, 50f), (46f, 41f), (53.5f, 34f), (61f, 46f), (69f, 41f) })
+			dl.AddRectFilled(P(bx - 2.4f, by), P(bx + 2.4f, 59), C(bx, (by + 59) / 2), 2.4f * k);
 	}
 
 	// any text in the supporter's colour, no badge (binder names)

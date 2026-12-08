@@ -9,19 +9,21 @@ namespace SunsetShowdown;
 //  • splash: Chain Lightning / High Voltage – the lightning jumps from the hit card to the neighbouring cards
 public sealed partial class Plugin
 {
-	private sealed class FxEl { public Vector4 Core, Glow, Glow2; public Vector4[] Spark = Array.Empty<Vector4>(), Flame = Array.Empty<Vector4>(); }
+	private sealed class FxEl { public Vector4 Core, Glow, Glow2; public Vector4 Dark; public Vector4[] Spark = Array.Empty<Vector4>(), Flame = Array.Empty<Vector4>(), Leaf = Array.Empty<Vector4>(), Petal = Array.Empty<Vector4>(); }
 	private static Vector4 Hex(string h) => new(Convert.ToInt32(h[1..3], 16) / 255f, Convert.ToInt32(h[3..5], 16) / 255f, Convert.ToInt32(h[5..7], 16) / 255f, 1);
 	private static readonly Dictionary<string, FxEl> FxEls = new()
 	{
 		["electricity"] = new FxEl { Core = new(1, 1, 1, 1), Glow = new(0.5f, 0.86f, 1f, 1), Glow2 = new(0.7f, 0.55f, 1f, 1),
 			Spark = new[] { new Vector4(1, 1, 1, 1), new Vector4(0.75f, 0.95f, 1, 1), new Vector4(0.5f, 0.86f, 1, 1), new Vector4(0.79f, 0.66f, 1, 1) } },
+		["nature"] = new FxEl { Core = Hex("#eaffd6"), Glow = Hex("#8dff4f"), Glow2 = Hex("#3fcf5a"), Dark = Hex("#1f6b34"), Spark = new[] { Hex("#d8ffb0"), Hex("#8dff4f"), Hex("#4fe06d"), Hex("#fff2a0") },
+			Leaf = new[] { Hex("#5fd35a"), Hex("#8dff4f"), Hex("#3fae4a"), Hex("#b6f070") }, Petal = new[] { Hex("#ffb3d9"), Hex("#ff8fc8"), Hex("#ffd1e8") } },
 		["water"] = new FxEl { Core = Hex("#e6fbff"), Glow = Hex("#4fc3ff"), Glow2 = Hex("#1e6bff"), Spark = new[] { Hex("#ffffff"), Hex("#bfefff"), Hex("#4fc3ff"), Hex("#7fd8ff") } },
 		["fire"] = new FxEl { Core = Hex("#fff4c2"), Glow = Hex("#ff8a2a"), Glow2 = Hex("#ff3d1f"),
 			Spark = new[] { Hex("#fff1b0"), Hex("#ffd060"), Hex("#ff9a2e"), Hex("#ff5a1f") },
 			Flame = new[] { Hex("#fff3b8"), Hex("#ffc24a"), Hex("#ff7a1f"), Hex("#e0361a"), Hex("#4a2018") } },
 	};
 	private sealed class FxItem { public string K = "", El = ""; public int L, T; public string From = "", To = "", Row = ""; public double At, Dur, BoomAt; public bool Strong, Fired; public List<Vector2>? B; public List<List<Vector2>> Br = new(); public double Bt; }
-	private sealed class FxPart { public string K = "spark"; public Vector2 P, V; public float Life, Age, R, G = 520, Ph; public Vector4 Col; public Vector4[]? Pal; }
+	private sealed class FxPart { public string K = "spark"; public Vector2 P, V; public float Life, Age, R, G = 520, Ph, Rot, Vr; public Vector4 Col; public Vector4[]? Pal; }
 	private readonly List<FxItem> _fx = new();
 	private readonly List<FxPart> _fxParts = new();
 	private readonly Dictionary<(int, string), (Vector2 Min, Vector2 Max)> _fxRects = new();
@@ -93,7 +95,7 @@ public sealed partial class Plugin
 			string el = card?.El ?? "";
 			if (!fx || !FxEls.ContainsKey(el)) { i++; continue; }
 			double d = i * 0.55;
-			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" || el == "water" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
+			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" || el == "water" || el == "nature" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
 			int j = 0;
 			foreach (var x in ev.Where(x => x.SpFrom == e.L))
 				_fx.Add(new FxItem { K = "splash", L = e.L, T = x.SpTo, Row = x.SpTs == "A" ? "me" : "opp", El = x.SpEl != "" ? x.SpEl : el, At = now + d + 0.32 + j++ * 0.12, Dur = 0.7 });
@@ -150,6 +152,34 @@ public sealed partial class Plugin
 					float q = (float)((t - f.BoomAt) / (f.Dur * 0.62));
 					FxShock(dl, bc, bw * (f.Strong ? 1.15f : 0.9f), q, C);
 					if (f.Strong && q < 0.18f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(1, 0.69f, 0.44f, (0.18f - q) * 1.3f)));
+				}
+			}
+			else if ((f.K == "strike" || f.K == "splash") && f.El == "nature")
+			{   // 🌱 a thorny vine lashes into the card, leaves sprouting, burst of leaves + petals
+				bool sp = f.K == "splash";
+				if (!_fxRects.TryGetValue((f.L, sp ? f.Row : f.From), out var a) || !_fxRects.TryGetValue((sp ? f.T : f.L, sp ? f.Row : f.To), out var b)) continue;
+				Vector2 ac = (a.Min + a.Max) / 2, bc = (b.Min + b.Max) / 2; float bw = b.Max.X - b.Min.X, ah = a.Max.Y - a.Min.Y;
+				float tr = 0.42f, wd = bw * (sp ? 0.05f : f.Strong ? 0.085f : 0.07f), bend = (f.L % 2 == 1 ? 1 : -1) * bw * 0.35f;
+				float head = Math.Min(1, p / tr), e = head * head * (3 - 2 * head), tail = p < tr + 0.15f ? 0 : Math.Min(1, (p - tr - 0.15f) / 0.3f);
+				if (tail < 1)
+				{
+					var pts = new List<Vector2>(); var m = (ac + bc) / 2 + new Vector2(sp ? 0 : bend, sp ? -ah * 0.3f : 0);
+					for (int i = 0; i <= 22; i++) { float q = tail + (e - tail) * i / 22f, u = 1 - q; pts.Add(u * u * ac + 2 * u * q * m + q * q * bc + new Vector2((float)Math.Sin(q * 14 + f.L) * bw * 0.05f, 0)); }
+					FxVine(dl, pts, wd, C, t, Math.Min(1, e * 1.1f), true);
+					if (head < 1 && FxN(0.35f) > 0) FxLeaves(pts[^1], 1, C, 60);
+				}
+				if (head >= 1 && !f.Fired)
+				{
+					f.Fired = true; f.BoomAt = t; FxLeaves(bc, sp ? 12 : f.Strong ? 34 : 24, C, sp ? 160 : f.Strong ? 300 : 230);
+					for (int i = 0; i < 6; i++) FxPollen(bc + new Vector2((Rf() - 0.5f) * bw * 0.6f, (Rf() - 0.5f) * (b.Max.Y - b.Min.Y) * 0.3f), C);
+					_fxFlash[(sp ? f.T : f.L, sp ? f.Row : f.To)] = t;
+				}
+				if (f.Fired)
+				{
+					float q = (float)((t - f.BoomAt) / (f.Dur * (1 - tr)));
+					if (q < 1) dl.AddCircle(bc, bw * (0.2f + q * 0.75f), Fc(C.Glow, (1 - q) * 0.8f), 48, 6 * (1 - q) + 1);
+					if (q < 0.35f) for (int k = 5; k >= 1; k--) dl.AddCircleFilled(bc, bw * 0.16f * k, Fc(C.Glow, (0.35f - q) * 0.22f));
+					if (f.Strong && !sp && q < 0.15f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(0.85f, 1, 0.7f, (0.15f - q) * 1.3f)));
 				}
 			}
 			else if ((f.K == "strike" || f.K == "splash") && f.El == "water")
@@ -246,6 +276,19 @@ public sealed partial class Plugin
 				dl.AddCircleFilled(q.P, R * 0.3f, Fc(q.Pal[ci], al * 0.8f));
 				continue;
 			}
+			if (q.K == "leaf")
+			{   // a leaf / petal fluttering down
+				q.V.X += (float)Math.Sin((q.Age + q.Ph) * 6) * 80 * dt; q.Rot += q.Vr * dt;
+				FxLeafShape(dl, q.P, q.R, q.Rot, q.Col, Math.Min(1, a * 1.8f) * 0.95f);
+				continue;
+			}
+			if (q.K == "pollen")
+			{   // a firefly / pollen: soft glow, drifting
+				q.V.X += (float)Math.Sin((q.Age + q.Ph) * 3) * 20 * dt;
+				float al = (float)(Math.Sin(Math.Min(1, q.Age / q.Life) * Math.PI) * (0.6 + 0.4 * Math.Sin(q.Age * 9 + q.Ph)));
+				dl.AddCircleFilled(q.P, q.R * 4, Fc(q.Col, al * 0.15f)); dl.AddCircleFilled(q.P, q.R * 2, Fc(q.Col, al * 0.35f)); dl.AddCircleFilled(q.P, q.R, Fc(q.Col, al));
+				continue;
+			}
 			if (q.K == "drop")
 			{   // a water drop: stretched along its path, with a bright core
 				float al = Math.Min(1, a * 1.6f);
@@ -274,6 +317,7 @@ public sealed partial class Plugin
 		if (!FxEls.TryGetValue(el, out var C)) return;
 		if (el == "fire") { FxBoardFire(dl, B, top, C, t); return; }
 		if (el == "water") { FxBoardWater(dl, B, top, C, t); return; }
+		if (el == "nature") { FxBoardNature(dl, B, top, C, t); return; }
 		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, y0 = top ? B.Min.Y - pad : ym, y1 = top ? ym : B.Max.Y + pad;
 		var edge = top ? new[] { new Vector2(x0, ym), new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x1, ym) } : new[] { new Vector2(x0, ym), new Vector2(x0, y1), new Vector2(x1, y1), new Vector2(x1, ym) };
 		var seg = new float[3]; float total = 0;
@@ -380,6 +424,65 @@ public sealed partial class Plugin
 		if (FxN(0.15f) > 0) FxEmbers(At(Rf() * total).P, 1, C, 55);
 	}
 
+	// ---------- 🌱 nature (website SdFx.html – same numbers) ----------
+	private void FxLeaves(Vector2 p, int n, FxEl C, float speed)
+	{
+		for (int i = 0; i < n; i++)
+		{
+			double ang = -Math.PI / 2 + (FxRnd.NextDouble() - 0.5) * 3; float v = speed * (0.3f + Rf() * 0.8f); bool petal = Rf() < 0.3f;
+			_fxParts.Add(new FxPart { K = "leaf", P = p, V = new Vector2((float)Math.Cos(ang) * v, (float)Math.Sin(ang) * v), Life = 1 + Rf() * 0.7f, G = 260, R = (petal ? 2.6f : 3.5f) + Rf() * 3, Ph = Rf() * 6, Rot = Rf() * 6, Vr = (Rf() - 0.5f) * 12, Col = petal ? C.Petal[i % C.Petal.Length] : C.Leaf[i % C.Leaf.Length] });
+		}
+	}
+	private void FxPollen(Vector2 p, FxEl C) => _fxParts.Add(new FxPart { K = "pollen", P = p, V = new Vector2((Rf() - 0.5f) * 16, -8 - Rf() * 14), Life = 1.4f + Rf() * 1.2f, G = -10, R = 1.2f + Rf() * 1.4f, Ph = Rf() * 6, Col = C.Spark[3] });
+	private static void FxLeafShape(ImDrawListPtr dl, Vector2 c, float r, float rot, Vector4 col, float a)
+	{
+		Vector2 ax = new((float)Math.Cos(rot), (float)Math.Sin(rot)), ay = new(-ax.Y, ax.X);
+		const int n = 8; var pts = new Vector2[n * 2];
+		for (int i = 0; i < n; i++) { float u = -1 + 2f * i / (n - 1), w = (1 - u * u) * 0.32f; pts[i] = c + ax * (u * r) + ay * (w * r); pts[n * 2 - 1 - i] = c + ax * (u * r) - ay * (w * r); }
+		uint cc = Fc(col, a);
+		for (int i = 0; i < n * 2; i++) dl.AddTriangleFilled(c, pts[i], pts[(i + 1) % (n * 2)], cc);
+		dl.AddLine(c - ax * r * 0.8f, c + ax * r * 0.8f, Fc(new Vector4(0.92f, 1, 0.84f, 1), a * 0.6f), Math.Max(0.5f, r * 0.12f));
+	}
+	private static void FxBlossom(ImDrawListPtr dl, Vector2 c, float r, float rot, FxEl C, float a)
+	{
+		for (int i = 0; i < 5; i++) { double ang = rot + Math.PI * 2 / 5 * i; var d = new Vector2((float)Math.Cos(ang), (float)Math.Sin(ang)); dl.AddCircleFilled(c + d * r * 0.5f, r * 0.36f, Fc(C.Petal[i % C.Petal.Length], a)); }
+		dl.AddCircleFilled(c, r * 0.28f, Fc(Hex("#ffe680"), a));
+	}
+	// a vine along points: glow, dark outer, light core, thorns + leaves (grow 0..1 = how far the leaves are out)
+	private static void FxVine(ImDrawListPtr dl, List<Vector2> pts, float wd, FxEl C, double t, float grow, bool thorns)
+	{
+		FxLine(dl, pts, Fc(C.Glow, 0.18f), wd * 2.4f);
+		FxLine(dl, pts, Fc(C.Dark, 0.95f), wd);
+		FxLine(dl, pts, Fc(C.Glow2, 0.95f), wd * 0.45f);
+		FxLine(dl, pts, Fc(C.Core, 0.8f), wd * 0.16f);
+		for (int i = 3; i < pts.Count; i += 3)
+		{
+			Vector2 d = pts[i] - pts[i - 1]; float L = Math.Max(1e-3f, d.Length()); d /= L;
+			float side = (i / 3) % 2 == 1 ? 1 : -1; var nrm = new Vector2(-d.Y, d.X) * side;
+			if (thorns) dl.AddTriangleFilled(pts[i] + d * wd * 0.35f, pts[i] - d * wd * 0.35f, pts[i] + nrm * wd * 1.1f, Fc(C.Dark, 1));
+			float g = Math.Clamp(grow * pts.Count / i - 0.2f, 0, 1); if (g <= 0) continue;
+			float sway = (float)Math.Sin(t * 2.2 + i) * 0.3f, r = wd * 1.5f * g, ang = (float)Math.Atan2(d.Y, d.X);
+			FxLeafShape(dl, pts[i] + nrm * r * 0.9f, r, ang + side * (0.9f + sway), C.Leaf[i % C.Leaf.Length], 0.95f);
+		}
+	}
+	// 🌱 Nature board: a swaying vine with leaves and blossoms around the edge, fireflies
+	private void FxBoardNature(ImDrawListPtr dl, (Vector2 Min, Vector2 Max) B, bool top, FxEl C, double t)
+	{
+		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, yE = top ? B.Min.Y - pad : B.Max.Y + pad;
+		var edge = new[] { new Vector2(x0, ym), new Vector2(x0, yE), new Vector2(x1, yE), new Vector2(x1, ym) };
+		var nrm = new[] { new Vector2(-1, 0), new Vector2(0, top ? -1 : 1), new Vector2(1, 0) };
+		var seg = new float[3]; float total = 0;
+		for (int i = 0; i < 3; i++) { seg[i] = Vector2.Distance(edge[i], edge[i + 1]); total += seg[i]; }
+		(Vector2 P, Vector2 N) At(float d) { for (int i = 0; i < 3; i++) { if (d <= seg[i]) return (Vector2.Lerp(edge[i], edge[i + 1], d / Math.Max(1, seg[i])), nrm[i]); d -= seg[i]; } return (edge[3], nrm[2]); }
+		float O(float d) => (float)Math.Sin(d * 0.035 + t * 0.9 + (top ? 0 : 2)) * 3.5f;
+		var pts = new List<Vector2>();
+		for (float d = 0; d <= total; d += 9) { var (p, n) = At(d); pts.Add(p + n * O(d)); }
+		FxVine(dl, pts, 4.2f, C, t, 1, false);
+		int k = 0;
+		for (float d = 60; d < total; d += 140, k++) { var (p, n) = At(d); float s = 1 + 0.12f * (float)Math.Sin(t * 2 + k); FxBlossom(dl, p + n * (O(d) + 3), 5.5f * s, (float)(t * 0.3) + k, C, 0.95f); }
+		if (FxN(0.12f) > 0) { var (p, n) = At(Rf() * total); FxPollen(p + n * 8, C); }
+	}
+
 	// ---------- 💧 water (website SdFx.html – same numbers) ----------
 	private void FxDrops(Vector2 p, int n, FxEl C, float speed, bool up)
 	{
@@ -459,7 +562,7 @@ public sealed partial class Plugin
 	{
 		if (_sd == null || !_sd.Nova) return;
 		ImGui.TextColored(new Vector4(0.79f, 0.61f, 1f, 1f), "Your element board:");
-		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire"), ("water", "Water") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
+		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire"), ("water", "Water"), ("nature", "Nature") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
 		{
 			ImGui.SameLine();
 			bool on = _sd.Board == id;

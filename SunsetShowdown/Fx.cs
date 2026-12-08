@@ -15,6 +15,7 @@ public sealed partial class Plugin
 	{
 		["electricity"] = new FxEl { Core = new(1, 1, 1, 1), Glow = new(0.5f, 0.86f, 1f, 1), Glow2 = new(0.7f, 0.55f, 1f, 1),
 			Spark = new[] { new Vector4(1, 1, 1, 1), new Vector4(0.75f, 0.95f, 1, 1), new Vector4(0.5f, 0.86f, 1, 1), new Vector4(0.79f, 0.66f, 1, 1) } },
+		["anomaly"] = new FxEl { Core = Hex("#f6e6ff"), Glow = Hex("#c34dff"), Glow2 = Hex("#5a1aff"), Spark = new[] { Hex("#ffffff"), Hex("#e0b3ff"), Hex("#c34dff"), Hex("#4dffe6") } },
 		["moon"] = new FxEl { Core = Hex("#f2f6ff"), Glow = Hex("#9fb8ff"), Glow2 = Hex("#5a6bff"), Spark = new[] { Hex("#ffffff"), Hex("#dfe7ff"), Hex("#9fb8ff"), Hex("#c9b8ff") } },
 		["sun"] = new FxEl { Core = Hex("#fffbe6"), Glow = Hex("#ffd23a"), Glow2 = Hex("#ff8a2a"), Spark = new[] { Hex("#ffffff"), Hex("#fff2a0"), Hex("#ffd23a"), Hex("#ffb347") } },
 		["nature"] = new FxEl { Core = Hex("#eaffd6"), Glow = Hex("#8dff4f"), Glow2 = Hex("#3fcf5a"), Dark = Hex("#1f6b34"), Spark = new[] { Hex("#d8ffb0"), Hex("#8dff4f"), Hex("#4fe06d"), Hex("#fff2a0") },
@@ -97,7 +98,7 @@ public sealed partial class Plugin
 			string el = card?.El ?? "";
 			if (!fx || !FxEls.ContainsKey(el)) { i++; continue; }
 			double d = i * 0.55;
-			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" || el == "water" || el == "nature" || el == "sun" || el == "moon" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
+			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" || el == "water" || el == "nature" || el == "sun" || el == "moon" || el == "anomaly" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
 			int j = 0;
 			foreach (var x in ev.Where(x => x.SpFrom == e.L))
 				_fx.Add(new FxItem { K = "splash", L = e.L, T = x.SpTo, Row = x.SpTs == "A" ? "me" : "opp", El = x.SpEl != "" ? x.SpEl : el, At = now + d + 0.32 + j++ * 0.12, Dur = 0.7 });
@@ -154,6 +155,30 @@ public sealed partial class Plugin
 					float q = (float)((t - f.BoomAt) / (f.Dur * 0.62));
 					FxShock(dl, bc, bw * (f.Strong ? 1.15f : 0.9f), q, C);
 					if (f.Strong && q < 0.18f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(1, 0.69f, 0.44f, (0.18f - q) * 1.3f)));
+				}
+			}
+			else if ((f.K == "strike" || f.K == "splash") && f.El == "anomaly")
+			{   // 🌀 a vortex blinks its way to the card, a rift opens, collapses and bursts into glitch shards
+				bool sp = f.K == "splash";
+				if (!_fxRects.TryGetValue((f.L, sp ? f.Row : f.From), out var a) || !_fxRects.TryGetValue((sp ? f.T : f.L, sp ? f.Row : f.To), out var b)) continue;
+				Vector2 ac = (a.Min + a.Max) / 2, bc = (b.Min + b.Max) / 2; float bw = b.Max.X - b.Min.X, ah = a.Max.Y - a.Min.Y;
+				float tr = sp ? 0.4f : 0.36f, R = bw * (sp ? 0.1f : f.Strong ? 0.17f : 0.13f);
+				float k = Math.Min(1, p / tr), step = MathF.Floor(k * 6) / 6;
+				if (k < 1)
+				{
+					var x = ac + (bc - ac) * step - new Vector2(0, MathF.Sin(step * MathF.PI) * (sp ? ah * 0.3f : 0));
+					FxVortex(dl, x - new Vector2(3, 0), R, (float)(t * 9), C, 0.45f, C.Spark[3]);
+					FxVortex(dl, x, R, (float)(t * 9), C, 1);
+					if (FxN(0.5f) > 0) FxGlitch(x, 2, C, R * 2);
+				}
+				if (k >= 1 && f.BoomAt == 0) f.BoomAt = t;
+				if (f.BoomAt > 0)
+				{
+					float q = (float)((t - f.BoomAt) / (f.Dur * (1 - tr)));
+					if (q < 0.4f) FxVortex(dl, bc, bw * (sp ? 0.35f : 0.55f) * (1 - q / 0.4f * 0.85f), (float)(t * 14), C, 1);
+					if (q >= 0.4f && !f.Fired) { f.Fired = true; FxGlitch(bc, sp ? 10 : f.Strong ? 26 : 18, C, bw * 0.9f); FxSparks(bc, sp ? 14 : 30, C, 300, 0.6f); _fxFlash[(sp ? f.T : f.L, sp ? f.Row : f.To)] = t; }
+					if (q >= 0.4f && q < 1) { float qq = (q - 0.4f) / 0.6f; FxShock(dl, bc, bw * (sp ? 0.55f : 0.95f), qq, C); FxShock(dl, bc + new Vector2(4, 0), bw * (sp ? 0.5f : 0.9f), qq, new FxEl { Core = C.Core, Glow = C.Spark[3], Glow2 = C.Glow2 }); }
+					if (f.Strong && !sp && q >= 0.4f && q < 0.55f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(0.88f, 0.7f, 1, (0.55f - q) * 1.6f)));
 				}
 			}
 			else if ((f.K == "strike" || f.K == "splash") && f.El == "moon")
@@ -334,6 +359,15 @@ public sealed partial class Plugin
 				dl.AddCircleFilled(q.P, R * 0.3f, Fc(q.Pal[ci], al * 0.8f));
 				continue;
 			}
+			if (q.K == "glitch")
+			{   // a glitch block: flickers, jumps a little
+				if (MathF.Sin(q.Age * 60 + q.Ph) < -0.3f) continue;
+				float jx = Rf() < 0.2f ? (Rf() - 0.5f) * 8 : 0, al = Math.Min(1, a * 1.6f) * 0.85f;
+				var c0 = q.P + new Vector2(jx - q.R / 2, -q.Rot / 2);
+				dl.AddRectFilled(c0, c0 + new Vector2(q.R, q.Rot), Fc(q.Col, al));
+				dl.AddRectFilled(c0 + new Vector2(2, q.Rot / 4), c0 + new Vector2(2 + q.R * 0.5f, q.Rot / 4 + Math.Max(1, q.Rot / 2)), Fc(new Vector4(1, 1, 1, 1), al * 0.6f));
+				continue;
+			}
 			if (q.K == "twinkle")
 			{   // a star flashing up with light rays
 				q.V *= 0.94f; float s = MathF.Sin(a * MathF.PI);
@@ -384,6 +418,7 @@ public sealed partial class Plugin
 		if (el == "nature") { FxBoardNature(dl, B, top, C, t); return; }
 		if (el == "sun") { FxBoardSun(dl, B, top, C, t); return; }
 		if (el == "moon") { FxBoardMoon(dl, B, top, C, t); return; }
+		if (el == "anomaly") { FxBoardAnomaly(dl, B, top, C, t); return; }
 		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, y0 = top ? B.Min.Y - pad : ym, y1 = top ? ym : B.Max.Y + pad;
 		var edge = top ? new[] { new Vector2(x0, ym), new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x1, ym) } : new[] { new Vector2(x0, ym), new Vector2(x0, y1), new Vector2(x1, y1), new Vector2(x1, ym) };
 		var seg = new float[3]; float total = 0;
@@ -488,6 +523,49 @@ public sealed partial class Plugin
 			FxFlame(p, new Vector2(n.X * 22 + (Rf() - 0.5f) * 12, n.Y * 14 - 18 - Rf() * 34), 3.5f + Rf() * 3.5f, low ? 0.25f + Rf() * 0.15f : 0.35f + Rf() * 0.3f, C);
 		}
 		if (FxN(0.15f) > 0) FxEmbers(At(Rf() * total).P, 1, C, 55);
+	}
+
+	// ---------- 🌀 anomaly (website SdFx.html – same numbers) ----------
+	private static void FxVortex(ImDrawListPtr dl, Vector2 c, float R, float rot, FxEl C, float a, Vector4? glow = null)
+	{
+		var g = glow ?? C.Glow;
+		for (int arm = 0; arm < 3; arm++)
+		{
+			var pts = new List<Vector2>();
+			for (int i = 0; i <= 18; i++) { float u = i / 18f, ang = rot + arm * MathF.PI * 2 / 3 + u * 4.2f, r = R * (1 - u * 0.92f); pts.Add(c + new Vector2(MathF.Cos(ang), MathF.Sin(ang)) * r); }
+			FxLine(dl, pts, Fc(C.Glow2, a * 0.22f), Math.Max(0.8f, R * 0.32f)); FxLine(dl, pts, Fc(g, a * 0.7f), Math.Max(0.8f, R * 0.16f)); FxLine(dl, pts, Fc(C.Core, a * 0.95f), Math.Max(0.8f, R * 0.06f));
+		}
+		dl.AddCircleFilled(c, R * 0.22f, Fc(new Vector4(0.07f, 0, 0.12f, 1), a));
+		dl.AddCircle(c, R * 0.24f, Fc(C.Spark[3], a * 0.9f), 24, Math.Max(0.8f, R * 0.05f));
+	}
+	private void FxGlitch(Vector2 p, int n, FxEl C, float spread)
+	{
+		for (int i = 0; i < n; i++) _fxParts.Add(new FxPart { K = "glitch", P = p + new Vector2((Rf() - 0.5f) * spread, (Rf() - 0.5f) * spread * 0.8f), V = new Vector2((Rf() - 0.5f) * 60, (Rf() - 0.5f) * 40), Life = 0.3f + Rf() * 0.45f, G = 0, R = 3 + Rf() * 12, Rot = 2 + Rf() * 5, Col = Rf() < 0.5f ? C.Glow : C.Spark[3], Ph = Rf() * 10 });
+	}
+	// 🌀 Anomaly board: a glitching edge with a colour split, glitch blocks flickering, little vortices
+	private void FxBoardAnomaly(ImDrawListPtr dl, (Vector2 Min, Vector2 Max) B, bool top, FxEl C, double t)
+	{
+		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, yE = top ? B.Min.Y - pad : B.Max.Y + pad;
+		var edge = new[] { new Vector2(x0, ym), new Vector2(x0, yE), new Vector2(x1, yE), new Vector2(x1, ym) };
+		var nrm = new[] { new Vector2(-1, 0), new Vector2(0, top ? -1 : 1), new Vector2(1, 0) };
+		var seg = new float[3]; float total = 0;
+		for (int i = 0; i < 3; i++) { seg[i] = Vector2.Distance(edge[i], edge[i + 1]); total += seg[i]; }
+		(Vector2 P, Vector2 N) At(float d) { d = ((d % total) + total) % total; for (int i = 0; i < 3; i++) { if (d <= seg[i]) return (Vector2.Lerp(edge[i], edge[i + 1], d / Math.Max(1, seg[i])), nrm[i]); d -= seg[i]; } return (edge[3], nrm[2]); }
+		long tick = (long)Math.Floor(t * 9);
+		float Rnd(int n) { double s = Math.Sin(n * 127.1 + tick * 311.7) * 43758.5453; return (float)(s - Math.Floor(s)); }
+		var pts = new List<Vector2>(); int idx = 0;
+		for (float d = 0; d <= total; d += 14, idx++) { var (p, n) = At(d); float j = Rnd(idx) < 0.18f ? (Rnd(idx + 99) - 0.5f) * 10 : 0; pts.Add(p + n * j); }
+		float sh = 1.5f + 1.5f * Math.Max(0, (float)Math.Sin(t * 5));
+		List<Vector2> Off(float dx) => pts.Select(q => q + new Vector2(dx, 0)).ToList();
+		FxLine(dl, pts, Fc(C.Glow2, 0.1f), 14); FxLine(dl, Off(-sh), Fc(C.Glow, 0.75f), 2); FxLine(dl, Off(sh), Fc(C.Spark[3], 0.6f), 2); FxLine(dl, pts, Fc(C.Core, 0.9f), 0.9f);
+		for (int k = 0; k < 7; k++)
+		{
+			if (Rnd(k + 500) > 0.45f) continue;
+			var (p, n) = At(Rnd(k + 700) * total); float w = 4 + Rnd(k + 800) * 18, h = 2 + Rnd(k + 900) * 4, o = 3 + Rnd(k + 1000) * 6;
+			Vector2 size = n.X != 0 ? new Vector2(h, w) : new Vector2(w, h), cc = p + n * o;
+			dl.AddRectFilled(cc - size / 2, cc + size / 2, Fc(Rnd(k + 1100) < 0.5f ? C.Glow : C.Spark[3], 0.75f));
+		}
+		for (int k = 0; k < 2; k++) { var (p, _) = At((float)(t * 40 + k * total / 2 + (top ? 0 : total / 4))); FxVortex(dl, p, 9, (float)(t * 4 + k), C, 0.9f); }
 	}
 
 	// ---------- 🌙 moon (website SdFx.html – same numbers) ----------
@@ -716,7 +794,7 @@ public sealed partial class Plugin
 	{
 		if (_sd == null || !_sd.Nova) return;
 		ImGui.TextColored(new Vector4(0.79f, 0.61f, 1f, 1f), "Your element board:");
-		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire"), ("water", "Water"), ("nature", "Nature"), ("sun", "Sun"), ("moon", "Moon") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
+		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire"), ("water", "Water"), ("nature", "Nature"), ("sun", "Sun"), ("moon", "Moon"), ("anomaly", "Anomaly") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
 		{
 			ImGui.SameLine();
 			bool on = _sd.Board == id;

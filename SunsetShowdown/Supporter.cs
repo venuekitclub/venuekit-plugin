@@ -9,16 +9,17 @@ namespace SunsetShowdown;
 internal sealed class Sup
 {
 	public string Tier = "";
+	public string Vk = "";          // Venuekit team role (e.g. "Owner") – a crown before the name
 	public Vector4? C1, C2;
 
 	// { t, c, c2 } (other players) or { tier, active, color, color2 } (own album)
 	public static Sup? Parse(JsonElement e, string key)
 	{
 		if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(key, out var s) || s.ValueKind != JsonValueKind.Object) return null;
-		string t = J.Str(s, "t");
+		string t = J.Str(s, "t"), vk = J.Str(s, "vk");
 		if (t == "" && J.Bool(s, "active")) t = J.Str(s, "tier");
-		if (t != "spark" && t != "blaze" && t != "nova") return null;
-		return new Sup { Tier = t, C1 = CardArt.Hex(J.Str(s, "c") != "" ? J.Str(s, "c") : J.Str(s, "color")), C2 = CardArt.Hex(J.Str(s, "c2") != "" ? J.Str(s, "c2") : J.Str(s, "color2")) };
+		if (t != "spark" && t != "blaze" && t != "nova") { if (vk == "") return null; t = ""; }
+		return new Sup { Tier = t, Vk = vk, C1 = CardArt.Hex(J.Str(s, "c") != "" ? J.Str(s, "c") : J.Str(s, "color")), C2 = CardArt.Hex(J.Str(s, "c2") != "" ? J.Str(s, "c2") : J.Str(s, "color2")) };
 	}
 }
 
@@ -78,8 +79,36 @@ internal static class SupDraw
 	public static void Name(string name, Sup? sup, Vector4 fallback, double time)
 	{
 		if (sup == null) { ImGui.TextColored(fallback, name); return; }
-		Badge(sup.Tier, time);
+		if (sup.Vk != "") Team(sup, time);
+		if (sup.Tier != "") Badge(sup.Tier, time);
 		Colored(name, sup, fallback, time);
+	}
+
+	// Venuekit team: shield with a crown in the person's own colours
+	public static void Team(Sup sup, double time)
+	{
+		float s = ImGui.GetTextLineHeight();
+		ImGui.Dummy(new Vector2(s, s));
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Venuekit · " + sup.Vk);
+		var dl = ImGui.GetWindowDrawList();
+		Vector2 a = ImGui.GetItemRectMin(), c = (a + ImGui.GetItemRectMax()) / 2;
+		float r = s * 0.5f;
+		Vector4 c1 = sup.C1 ?? Ice, c2 = sup.C2 ?? Lilac;
+		float p = 0.5f + 0.5f * (float)Math.Sin(time * 2);
+		dl.AddCircleFilled(c, r * 1.15f, U(new Vector4(c1.X, c1.Y, c1.Z, 0.12f + 0.1f * p)));
+		// shield
+		Vector2[] sh = { c + new Vector2(0, -r * 0.95f), c + new Vector2(r * 0.8f, -r * 0.6f), c + new Vector2(r * 0.8f, r * 0.05f), c + new Vector2(0, r * 0.95f), c + new Vector2(-r * 0.8f, r * 0.05f), c + new Vector2(-r * 0.8f, -r * 0.6f) };
+		for (int i = 0; i < sh.Length; i++) dl.AddTriangleFilled(c, sh[i], sh[(i + 1) % sh.Length], U(new Vector4(0.07f, 0.05f, 0.11f, 1)));
+		for (int i = 0; i < sh.Length; i++) dl.AddLine(sh[i], sh[(i + 1) % sh.Length], U(Mix(c1, c2, (float)i / sh.Length)), Math.Max(1.1f, s * 0.07f));
+		// crown
+		Vector2 b0 = c + new Vector2(-r * 0.48f, r * 0.32f), b1 = c + new Vector2(r * 0.48f, r * 0.32f);
+		Vector2 t0 = c + new Vector2(-r * 0.55f, -r * 0.3f), t1 = c + new Vector2(0, -r * 0.48f), t2 = c + new Vector2(r * 0.55f, -r * 0.3f), m0 = c + new Vector2(-r * 0.24f, -r * 0.02f), m1 = c + new Vector2(r * 0.24f, -r * 0.02f);
+		uint cc = U(Mix(c1, c2, p));
+		dl.AddTriangleFilled(b0, b1, c + new Vector2(0, -r * 0.05f), cc);
+		dl.AddTriangleFilled(b0, t0, m0, cc); dl.AddTriangleFilled(b0, m0, c + new Vector2(0, r * 0.32f), cc);
+		dl.AddTriangleFilled(m0, t1, m1, cc); dl.AddTriangleFilled(b1, m1, t2, cc); dl.AddTriangleFilled(b1, c + new Vector2(0, r * 0.32f), m1, cc);
+		dl.AddCircleFilled(t1, r * 0.1f, U(new Vector4(1, 1, 1, 0.95f)));
+		ImGui.SameLine(0, s * 0.3f);
 	}
 
 	// any text in the supporter's colour, no badge (binder names)

@@ -159,6 +159,7 @@ public sealed partial class Plugin
 			if (!Connected || me == null) return;
 			var now = DateTime.UtcNow;
 			if (!_polling && now >= _pollAt) Poll();
+			QTick();
 			bool chatLive = _game != null && _game.Status == "done" && !_game.Ai && _open && (now - _gameDoneAt).TotalMinutes < 15;   // after the end the chat stays live a while ("gg")
 			if (_game != null && _game.Status != "done") _gameDoneAt = now;
 			if (_gameId != "" && (_open || _fast) && (_game == null || _game.Status != "done" || chatLive) && now - _gameAt > TimeSpan.FromSeconds(_fast || _open ? 2 : 10)) RefreshGame();
@@ -211,6 +212,7 @@ public sealed partial class Plugin
 				_sd = null;
 				if (_gameId == n.id) _gameAt = DateTime.MinValue;
 			}
+			else if (n.t == "sdq") _qPollAt = DateTime.MinValue;      // match finder found someone – ask right away
 			else if (n.t == "sdgo") { Services.Chat.Print($"[Sunset Showdown] {n.from} picked their cards – the match begins!"); if (_gameId == "" || _gameId == n.id) { OpenGame(n.id); _open = true; _tab = 2; } }
 		}
 		_reqId = reqId; _reqMax = reqMax;
@@ -372,6 +374,7 @@ public sealed partial class Plugin
 		ImGui.TextColored(Muted, "Pick 3 cards – their order is your lanes 1, 2 and 3. Every round all lanes fight one after another: both cards roll 1 to their attack, the lower roll loses the difference as health. Defeat all 3 enemy cards to win.");
 		ImGui.PopTextWrapPos();
 		ImGui.Spacing();
+		DrawQueueButton();
 		if (ImGui.Button("Practice vs computer")) StartPick("ai");
 		ImGui.SameLine();
 		if (ImGui.Button("Challenge my target")) ChallengeTarget();

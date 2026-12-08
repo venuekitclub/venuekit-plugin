@@ -44,6 +44,7 @@ public sealed partial class Plugin
 		if (keep != null) _gc.RemoveAll(x => !keep.Contains(x.Id));   // deleted by the moderation
 		_gc.Sort((a, b) => a.T.CompareTo(b.T));
 		if (_gc.Count > 0) _gcNow = Math.Max(_gcNow, _gc.Max(x => x.T));
+		if (r.TryGetProperty("searching", out var sq) && sq.ValueKind == JsonValueKind.Number) _gcSearching = sq.GetInt32();
 	}
 
 	private void GcLoad()
@@ -150,6 +151,14 @@ public sealed partial class Plugin
 		ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0, right - 190));
 		if (ImGui.Checkbox("Translate for me", ref _cfg.ChatTranslate)) { Save(); if (_cfg.ChatTranslate) GcTranslate(); }
 		Status();
+		// match finder: how many look for a match right now
+		if (_gcSearching > 0 || _qOn)
+		{
+			ImGui.TextColored(Ice, _gcSearching == 1 ? "1 player is looking for a match" : $"{_gcSearching} players are looking for a match");
+			ImGui.SameLine();
+			if (_qOn) ImGui.TextColored(Muted, "· you too");
+			else if (ImGui.SmallButton("Join##gcq")) QJoin();
+		}
 
 		float inputH = ImGui.GetFrameHeightWithSpacing() + 6;
 		ImGui.BeginChild("##gcmsgs", new Vector2(0, -inputH));

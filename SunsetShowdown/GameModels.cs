@@ -41,6 +41,7 @@ internal sealed class Ev
 	public string T = "", S = "", Win = "", Ca = "", Cb = "", Ko = "", Text = "", Card = "", Sk = "", Name = "";
 	public int L = -1, N, A, B, Dmg, Allin, Back;
 	public bool Nosw, Bonus;
+	public int SpFrom = -1, SpTo = -1; public string SpTs = "", SpEl = "";   // splash (Chain Lightning …): from lane → lane, target side
 
 	public static Ev Parse(JsonElement e) => new()
 	{
@@ -49,6 +50,10 @@ internal sealed class Ev
 		L = e.TryGetProperty("l", out var l) && l.ValueKind == JsonValueKind.Number ? l.GetInt32() : -1,
 		N = J.Int(e, "n"), A = J.Int(e, "a"), B = J.Int(e, "b"), Dmg = J.Int(e, "dmg"), Allin = J.Int(e, "allin"), Back = J.Int(e, "back"),
 		Nosw = J.Truthy(e, "nosw"), Bonus = J.Truthy(e, "bonus"),
+		SpFrom = e.TryGetProperty("sp", out var sp) && sp.ValueKind == JsonValueKind.Object ? J.Int(sp, "from") : -1,
+		SpTo = e.TryGetProperty("sp", out var sp2) && sp2.ValueKind == JsonValueKind.Object ? J.Int(sp2, "to") : -1,
+		SpTs = e.TryGetProperty("sp", out var sp3) && sp3.ValueKind == JsonValueKind.Object ? J.Str(sp3, "ts") : "",
+		SpEl = e.TryGetProperty("sp", out var sp4) && sp4.ValueKind == JsonValueKind.Object ? J.Str(sp4, "el") : "",
 	};
 	public static List<Ev> List(JsonElement r, string k)
 	{
@@ -72,6 +77,8 @@ internal sealed class Game
 	public bool Ai, Picked, OppPicked, Ready, OppReady, Waiting, OppGame, OldRules;
 	public int V, Round, Lane = -1, Max, ReactLeft;
 	public Sup? MeSup, OppSup;
+	public string MeBoard = "", OppBoard = "";   // Nova element board (✨ Fx.cs)
+	public bool MeFx, OppFx;                      // Nova: attack effects
 	public int? RollMe, RollOpp, EffMe, EffOpp;
 	public int[]? Sw, OppSw;
 	public Dictionary<int, int> Plan = new();
@@ -90,8 +97,8 @@ internal sealed class Game
 			V = J.Int(r, "v"), Round = J.Int(r, "round"), Max = J.Int(r, "max"), ReactLeft = J.Int(r, "reactLeft"),
 		};
 		if (r.TryGetProperty("lane", out var ln) && ln.ValueKind == JsonValueKind.Number) g.Lane = ln.GetInt32();
-		if (r.TryGetProperty("me", out var me)) { g.MeName = J.Str(me, "name"); g.MeSup = Sup.Parse(me, "sup"); }
-		if (r.TryGetProperty("opp", out var op)) { g.OppName = J.Str(op, "name"); g.OppSup = Sup.Parse(op, "sup"); }
+		if (r.TryGetProperty("me", out var me)) { g.MeName = J.Str(me, "name"); g.MeSup = Sup.Parse(me, "sup"); g.MeBoard = J.Str(me, "board"); g.MeFx = J.Bool(me, "fx"); }
+		if (r.TryGetProperty("opp", out var op)) { g.OppName = J.Str(op, "name"); g.OppSup = Sup.Parse(op, "sup"); g.OppBoard = J.Str(op, "board"); g.OppFx = J.Bool(op, "fx"); }
 		if (r.TryGetProperty("field", out var fi) && fi.ValueKind == JsonValueKind.Object) { g.FieldName = J.Str(fi, "name"); g.FieldText = J.Str(fi, "text"); }
 		if (r.TryGetProperty("oppField", out var of) && of.ValueKind == JsonValueKind.Object) { g.OppFieldName = J.Str(of, "name"); g.OppFieldText = J.Str(of, "text"); }
 		g.Sw = Pair(r, "sw"); g.OppSw = Pair(r, "oppSw");
@@ -135,6 +142,7 @@ internal sealed class SdData
 {
 	public List<GameRow> Games = new();
 	public List<Deck> Decks = new();
+	public bool Nova; public string Board = ""; public List<string> Boards = new();   // ✨ Nova element board
 
 	public static SdData Parse(JsonElement r)
 	{
@@ -153,6 +161,8 @@ internal sealed class SdData
 				if (x.TryGetProperty("cards", out var cs) && cs.ValueKind == JsonValueKind.Array) foreach (var c in cs.EnumerateArray()) if (c.ValueKind == JsonValueKind.String) k.Cards.Add(c.GetString() ?? "");
 				d.Decks.Add(k);
 			}
+		d.Nova = J.Bool(r, "nova"); d.Board = J.Str(r, "board");
+		if (r.TryGetProperty("boards", out var bs) && bs.ValueKind == JsonValueKind.Array) foreach (var b in bs.EnumerateArray()) if (b.ValueKind == JsonValueKind.String) d.Boards.Add(b.GetString() ?? "");
 		return d;
 	}
 }

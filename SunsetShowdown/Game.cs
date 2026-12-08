@@ -375,6 +375,7 @@ public sealed partial class Plugin
 		ImGui.PopTextWrapPos();
 		ImGui.Spacing();
 		DrawQueueButton();
+		DrawBoardPicker();
 		if (ImGui.Button("Practice vs computer")) StartPick("ai");
 		ImGui.SameLine();
 		if (ImGui.Button("Challenge my target")) ChallengeTarget();
@@ -618,6 +619,7 @@ public sealed partial class Plugin
 		if (g.OppReady && g.Phase == "wait-plan") { ImGui.SameLine(); ImGui.TextColored(Good, "(ready)"); }
 		float top = ImGui.GetCursorPosY();
 		float maxY = top;
+		FxBegin(g);
 		for (int L = 0; L < 3; L++)
 		{
 			ImGui.SetCursorPos(new Vector2(x0 + L * (colW + gap), top));
@@ -626,6 +628,7 @@ public sealed partial class Plugin
 			bool cur = g.Lane == L;
 			ImGui.TextColored(cur ? Fire : Muted, $"Lane {L + 1}" + (cur ? "  < now" : ""));
 			DrawFighter(dl, o, w, g.OppSw != null && g.OppSw.Contains(L));
+			if (o != null) FxCard(L, "opp", _fighterMin, w);
 			// result of this lane
 			bool fight = m != null && o != null && m.Alive && o.Alive;
 			float ry = ImGui.GetCursorPosY();
@@ -646,10 +649,12 @@ public sealed partial class Plugin
 			ImGui.PopTextWrapPos();
 			ImGui.SetCursorPosY(Math.Max(ImGui.GetCursorPosY(), ry + ImGui.GetTextLineHeightWithSpacing() * 3));
 			DrawFighter(dl, m, w, g.Sw != null && g.Sw.Contains(L));
+			if (m != null) FxCard(L, "me", _fighterMin, w);
 			DrawSkill(g, m, L, colW);
 			ImGui.EndGroup();
 			maxY = Math.Max(maxY, ImGui.GetItemRectMax().Y - ImGui.GetWindowPos().Y + ImGui.GetScrollY());
 		}
+		FxDraw(g);   // ✨ Nova boards + effects (Fx.cs)
 		ImGui.SetCursorPos(new Vector2(x0, maxY + 6));
 		ImGui.TextColored(Muted, "You:");
 		ImGui.SameLine();
@@ -669,12 +674,14 @@ public sealed partial class Plugin
 		ImGui.EndChild();
 	}
 
+	private Vector2 _fighterMin;   // where the last card was drawn (effects)
 	private void DrawFighter(ImDrawListPtr dl, Fighter? f, float w, bool switching)
 	{
 		if (f == null) { ImGui.Dummy(new Vector2(w, 20)); return; }
 		float h = w * CardArt.Ratio;
 		ImGui.Dummy(new Vector2(w, h));
 		Vector2 p = ImGui.GetItemRectMin();
+		_fighterMin = p;
 		bool hov = ImGui.IsItemHovered();
 		CardArt.Draw(dl, _tex, f.Card!, f.Venue, p, w, new CardArt.Opts { Stats = true, Skills = _album?.Skills, Hp = f.Hp, Time = Time, Desc = false, Hover = hov && f.Alive });
 		if (!f.Alive)

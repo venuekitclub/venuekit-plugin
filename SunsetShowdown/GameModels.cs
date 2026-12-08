@@ -8,6 +8,7 @@ internal sealed class Fighter
 	public string Ref = "", Name = "", El = "", Sk = "", Arch = "";
 	public int Atk, Max, Hp, AtkNow, Stacks, Ab, Rb;
 	public bool Burn, Shield, Silenced;
+	public int Dot;   // Cauterize burn rounds left
 	public Card? Card;
 	public Venue Venue = new();
 	public bool Alive => Hp > 0;
@@ -20,7 +21,7 @@ internal sealed class Fighter
 			Ref = J.Str(c, "ref"), Name = J.Str(c, "name"), El = J.Str(c, "el"), Sk = J.Str(c, "sk"), Arch = J.Str(c, "arch"),
 			Atk = J.Int(c, "atk"), Max = J.Int(c, "max"), Hp = J.Int(c, "hp"), AtkNow = J.Int(c, "atkNow"),
 			Stacks = J.Int(c, "stacks"), Ab = J.Int(c, "ab"), Rb = J.Int(c, "rb"),
-			Burn = J.Truthy(c, "burn"), Shield = J.Truthy(c, "shield"), Silenced = J.Bool(c, "silenced"),
+			Burn = J.Truthy(c, "burn"), Dot = J.Int(c, "dot"), Shield = J.Truthy(c, "shield"), Silenced = J.Bool(c, "silenced"),
 		};
 		if (c.TryGetProperty("card", out var cc) && cc.ValueKind == JsonValueKind.Object && !J.Bool(cc, "gone"))
 		{
@@ -41,7 +42,8 @@ internal sealed class Ev
 	public string T = "", S = "", Win = "", Ca = "", Cb = "", Ko = "", Text = "", Card = "", Sk = "", Name = "";
 	public int L = -1, N, A, B, Dmg, Allin, Back;
 	public bool Nosw, Bonus;
-	public int SpFrom = -1, SpTo = -1; public string SpTs = "", SpEl = "";   // splash (Chain Lightning …): from lane → lane, target side
+	public int SpFrom = -1, SpTo = -1; public string SpTs = "", SpEl = "";
+	public int BbFrom = -1; public List<int> BbTo = new(); public string BbEl = "";   // Boom Burst: fireballs from lane → enemy lanes   // splash (Chain Lightning …): from lane → lane, target side
 
 	public static Ev Parse(JsonElement e) => new()
 	{
@@ -58,7 +60,16 @@ internal sealed class Ev
 	public static List<Ev> List(JsonElement r, string k)
 	{
 		var l = new List<Ev>();
-		if (r.TryGetProperty(k, out var a) && a.ValueKind == JsonValueKind.Array) foreach (var e in a.EnumerateArray()) if (e.ValueKind == JsonValueKind.Object) l.Add(Parse(e));
+		if (r.TryGetProperty(k, out var a) && a.ValueKind == JsonValueKind.Array) foreach (var e in a.EnumerateArray()) if (e.ValueKind == JsonValueKind.Object)
+		{
+			var x = Parse(e);
+			if (e.TryGetProperty("bb", out var bb) && bb.ValueKind == JsonValueKind.Object)
+			{
+				x.BbFrom = J.Int(bb, "from"); x.BbEl = J.Str(bb, "el");
+				if (bb.TryGetProperty("to", out var to) && to.ValueKind == JsonValueKind.Array) foreach (var n in to.EnumerateArray()) if (n.ValueKind == JsonValueKind.Number) x.BbTo.Add(n.GetInt32());
+			}
+			l.Add(x);
+		}
 		return l;
 	}
 }

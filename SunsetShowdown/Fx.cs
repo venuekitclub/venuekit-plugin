@@ -9,14 +9,18 @@ namespace SunsetShowdown;
 //  • splash: Chain Lightning / High Voltage – the lightning jumps from the hit card to the neighbouring cards
 public sealed partial class Plugin
 {
-	private sealed class FxEl { public Vector4 Core, Glow, Glow2; public Vector4[] Spark = Array.Empty<Vector4>(); }
+	private sealed class FxEl { public Vector4 Core, Glow, Glow2; public Vector4[] Spark = Array.Empty<Vector4>(), Flame = Array.Empty<Vector4>(); }
+	private static Vector4 Hex(string h) => new(Convert.ToInt32(h[1..3], 16) / 255f, Convert.ToInt32(h[3..5], 16) / 255f, Convert.ToInt32(h[5..7], 16) / 255f, 1);
 	private static readonly Dictionary<string, FxEl> FxEls = new()
 	{
 		["electricity"] = new FxEl { Core = new(1, 1, 1, 1), Glow = new(0.5f, 0.86f, 1f, 1), Glow2 = new(0.7f, 0.55f, 1f, 1),
 			Spark = new[] { new Vector4(1, 1, 1, 1), new Vector4(0.75f, 0.95f, 1, 1), new Vector4(0.5f, 0.86f, 1, 1), new Vector4(0.79f, 0.66f, 1, 1) } },
+		["fire"] = new FxEl { Core = Hex("#fff4c2"), Glow = Hex("#ff8a2a"), Glow2 = Hex("#ff3d1f"),
+			Spark = new[] { Hex("#fff1b0"), Hex("#ffd060"), Hex("#ff9a2e"), Hex("#ff5a1f") },
+			Flame = new[] { Hex("#fff3b8"), Hex("#ffc24a"), Hex("#ff7a1f"), Hex("#e0361a"), Hex("#4a2018") } },
 	};
-	private sealed class FxItem { public string K = "", El = ""; public int L, T; public string From = "", To = "", Row = ""; public double At, Dur; public bool Strong, Fired; public List<Vector2>? B; public List<List<Vector2>> Br = new(); public double Bt; }
-	private sealed class FxPart { public Vector2 P, V; public float Life, Age, R; public Vector4 Col; }
+	private sealed class FxItem { public string K = "", El = ""; public int L, T; public string From = "", To = "", Row = ""; public double At, Dur, BoomAt; public bool Strong, Fired; public List<Vector2>? B; public List<List<Vector2>> Br = new(); public double Bt; }
+	private sealed class FxPart { public string K = "spark"; public Vector2 P, V; public float Life, Age, R, G = 520, Ph; public Vector4 Col; public Vector4[]? Pal; }
 	private readonly List<FxItem> _fx = new();
 	private readonly List<FxPart> _fxParts = new();
 	private readonly Dictionary<(int, string), (Vector2 Min, Vector2 Max)> _fxRects = new();
@@ -77,21 +81,30 @@ public sealed partial class Plugin
 		bool first = _fxKey == "" || _fxKey.Split(':')[0] != g.Id;
 		_fxKey = key;
 		if (first) return;
-		double now = Time; int i = 0;
+		double now = Time; int i = 0; var laneAt = new Dictionary<int, double>();
 		foreach (var e in lanes)
 		{
 			if (e.Win == "" || e.Nosw || e.Dmg <= 0) continue;
+			laneAt[e.L] = i * 0.55;
 			bool meWon = e.Win == "A";
 			bool fx = meWon ? g.MeFx : g.OppFx;
 			var card = meWon ? g.MineAt(e.L) : g.TheirsAt(e.L);
 			string el = card?.El ?? "";
 			if (!fx || !FxEls.ContainsKey(el)) { i++; continue; }
 			double d = i * 0.55;
-			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = 0.75, Strong = e.Dmg >= 200 });
+			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
 			int j = 0;
 			foreach (var x in ev.Where(x => x.SpFrom == e.L))
 				_fx.Add(new FxItem { K = "splash", L = e.L, T = x.SpTo, Row = x.SpTs == "A" ? "me" : "opp", El = x.SpEl != "" ? x.SpEl : el, At = now + d + 0.32 + j++ * 0.12, Dur = 0.7 });
 			i++;
+		}
+		// 💥 Boom Burst (Fire tank of a Nova player takes a hit): fireballs to every enemy card
+		foreach (var x in ev.Where(x => x.BbFrom >= 0))
+		{
+			bool mine = x.S == "A";
+			if (!(mine ? g.MeFx : g.OppFx) || !FxEls.ContainsKey(x.BbEl)) continue;
+			double d = (laneAt.TryGetValue(x.BbFrom, out var la) ? la : 0) + 0.45; int j = 0;
+			foreach (var n in x.BbTo) _fx.Add(new FxItem { K = "ball", L = x.BbFrom, From = mine ? "me" : "opp", T = n, To = mine ? "opp" : "me", El = x.BbEl, At = now + d + j++ * 0.1, Dur = 0.75 });
 		}
 	}
 
@@ -126,7 +139,27 @@ public sealed partial class Plugin
 			if (t < f.At) continue;
 			float p = (float)((t - f.At) / f.Dur);
 			var C = FxEls.TryGetValue(f.El, out var ce) ? ce : FxEls["electricity"];
-			if (f.K == "strike")
+			if (f.K == "strike" && f.El == "fire")
+			{
+				if (!_fxRects.TryGetValue((f.L, f.From), out var a) || !_fxRects.TryGetValue((f.L, f.To), out var b)) continue;
+				Vector2 bc = (b.Min + b.Max) / 2; float bw = b.Max.X - b.Min.X;
+				if (FxFireball(dl, f, a, b, p, 0.38f, bw * (f.Strong ? 0.2f : 0.15f), 0, C, t)) { FxBurst(bc, C, f.Strong ? 40 : 26, f.Strong ? 240 : 170, bw * 0.1f); _fxFlash[(f.L, f.To)] = t; }
+				if (f.Fired)
+				{
+					float q = (float)((t - f.BoomAt) / (f.Dur * 0.62));
+					FxShock(dl, bc, bw * (f.Strong ? 1.15f : 0.9f), q, C);
+					if (f.Strong && q < 0.18f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(1, 0.69f, 0.44f, (0.18f - q) * 1.3f)));
+				}
+			}
+			else if (f.K == "ball" || (f.K == "splash" && f.El == "fire"))
+			{
+				bool ball = f.K == "ball";
+				if (!_fxRects.TryGetValue((f.L, ball ? f.From : f.Row), out var a) || !_fxRects.TryGetValue((f.T, ball ? f.To : f.Row), out var b)) continue;
+				Vector2 bc = (b.Min + b.Max) / 2; float bw = b.Max.X - b.Min.X;
+				if (FxFireball(dl, f, a, b, p, 0.5f, bw * 0.09f, (a.Max.Y - a.Min.Y) * 0.35f, C, t)) { FxBurst(bc, C, 14, 130, bw * 0.07f); _fxFlash[(f.T, ball ? f.To : f.Row)] = t; }
+				if (f.Fired) FxShock(dl, bc, bw * 0.55f, (float)((t - f.BoomAt) / (f.Dur * 0.5)), C);
+			}
+			else if (f.K == "strike")
 			{
 				if (!_fxRects.TryGetValue((f.L, f.From), out var a) || !_fxRects.TryGetValue((f.L, f.To), out var b)) continue;
 				Vector2 ac = (a.Min + a.Max) / 2, bc = (b.Min + b.Max) / 2; float bw = b.Max.X - b.Min.X;
@@ -160,13 +193,37 @@ public sealed partial class Plugin
 				if (head < 1) FxSparks(f.B[n - 1], 2, C, 120, 0.3f);
 			}
 		}
-		// sparks
+		// 🔥 burning cards (Living Furnace / Cauterize) of a Nova Fire player's opponent: flames licking up the card
+		var Fi = FxEls["fire"];
+		for (int L = 0; L < 3; L++)
+			foreach (var (row, burner) in new[] { ("me", g.OppFx), ("opp", g.MeFx) })
+			{
+				var c = row == "me" ? g.MineAt(L) : g.TheirsAt(L);
+				if (c == null || !c.Alive || !(c.Burn || c.Dot > 0) || !burner || !_fxRects.TryGetValue((L, row), out var r)) continue;
+				Vector2 sz = r.Max - r.Min;
+				for (int k = FxN(0.7f); k > 0; k--) FxFlame(new Vector2(r.Min.X + sz.X * (0.08f + Rf() * 0.84f), r.Min.Y + sz.Y * (0.86f + Rf() * 0.14f)), new Vector2((Rf() - 0.5f) * 16, -30 - Rf() * 40), sz.X * (0.035f + Rf() * 0.035f), 0.35f + Rf() * 0.3f, Fi);
+				if (FxN(0.06f) > 0) FxEmbers(new Vector2(r.Min.X + Rf() * sz.X, r.Min.Y + sz.Y * 0.7f), 1, Fi, 50);
+				float fl = 0.6f + 0.25f * (float)Math.Sin(t * 11 + L) + 0.15f * (float)Math.Sin(t * 17 + L * 2);
+				uint c0 = Fc(Fi.Glow, 0.25f * fl), c1 = Fc(Fi.Glow, 0);
+				dl.AddRectFilledMultiColor(new Vector2(r.Min.X, r.Min.Y + sz.Y * 0.4f), r.Max, c1, c1, c0, c0);
+			}
+		// particles
 		float dt = Math.Clamp(ImGui.GetIO().DeltaTime, 0.001f, 0.05f);
 		_fxParts.RemoveAll(q => (q.Age += dt) >= q.Life);
 		foreach (var q in _fxParts)
 		{
-			q.V.Y += 520 * dt * 0.35f; q.V *= 0.985f; q.P += q.V * dt;
+			q.V.Y += q.G * dt * 0.35f; q.V *= 0.985f; q.P += q.V * dt;
 			float a = 1 - q.Age / q.Life;
+			if (q.K == "flame" && q.Pal != null)
+			{   // yellow → orange → red → smoke, a soft blob of three layers
+				int ci = Math.Min(q.Pal.Length - 1, (int)((1 - a) * (q.Pal.Length - 1))); bool smoke = ci >= q.Pal.Length - 1;
+				float R = q.R * (0.5f + 0.8f * a) * (smoke ? 2.4f : 1.8f), al = (smoke ? 0.18f : 0.42f) * Math.Min(1, a * 2) * Math.Min(1, q.Age * 12);
+				dl.AddCircleFilled(q.P, R, Fc(q.Pal[ci], al * 0.25f));
+				dl.AddCircleFilled(q.P, R * 0.62f, Fc(q.Pal[ci], al * 0.45f));
+				dl.AddCircleFilled(q.P, R * 0.3f, Fc(q.Pal[ci], al * 0.8f));
+				continue;
+			}
+			if (q.K == "ember") q.V.X += (float)Math.Sin((q.Age + q.Ph) * 9) * 40 * dt;
 			dl.AddCircleFilled(q.P, q.R * 2.6f * (0.6f + a * 0.6f), Fc(q.Col, a * 0.18f));
 			dl.AddLine(q.P, q.P - q.V * 0.03f, Fc(q.Col, a * 0.6f), q.R * 0.8f);
 			dl.AddCircleFilled(q.P, q.R * (0.6f + a * 0.6f), Fc(q.Col, a));
@@ -177,6 +234,7 @@ public sealed partial class Plugin
 	private void FxBoardDraw(ImDrawListPtr dl, (Vector2 Min, Vector2 Max) B, bool top, string el, double t)
 	{
 		if (!FxEls.TryGetValue(el, out var C)) return;
+		if (el == "fire") { FxBoardFire(dl, B, top, C, t); return; }
 		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, y0 = top ? B.Min.Y - pad : ym, y1 = top ? ym : B.Max.Y + pad;
 		var edge = top ? new[] { new Vector2(x0, ym), new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x1, ym) } : new[] { new Vector2(x0, ym), new Vector2(x0, y1), new Vector2(x1, y1), new Vector2(x1, ym) };
 		var seg = new float[3]; float total = 0;
@@ -209,12 +267,86 @@ public sealed partial class Plugin
 		}
 	}
 
+	// ---------- 🔥 fire (website SdFx.html – same numbers) ----------
+	private static float Rf() => (float)FxRnd.NextDouble();
+	private static int FxN(float per60)   // how many to spawn this frame (rates are per 1/60 s, so it looks the same at any frame rate)
+	{
+		float e = per60 * Math.Clamp(ImGui.GetIO().DeltaTime, 0.001f, 0.05f) * 60; int n = (int)e;
+		return n + (Rf() < e - n ? 1 : 0);
+	}
+	private void FxFlame(Vector2 p, Vector2 v, float r, float life, FxEl C) => _fxParts.Add(new FxPart { K = "flame", P = p, V = v, R = r, Life = life, G = -160, Pal = C.Flame });
+	private void FxEmbers(Vector2 p, int n, FxEl C, float speed)
+	{
+		for (int i = 0; i < n; i++) _fxParts.Add(new FxPart { K = "ember", P = p, V = new Vector2((Rf() - 0.5f) * speed, -speed * (0.4f + Rf())), Life = 0.8f + Rf() * 0.8f, G = -40, R = 1 + Rf(), Col = C.Spark[i % C.Spark.Length], Ph = Rf() * 6 });
+	}
+	private void FxBurst(Vector2 p, FxEl C, int n, float speed, float size)
+	{
+		for (int i = 0; i < n; i++) { double ang = FxRnd.NextDouble() * Math.PI * 2; float v = speed * (0.3f + Rf() * 0.7f); FxFlame(p, new Vector2((float)Math.Cos(ang) * v, (float)Math.Sin(ang) * v), size * (0.7f + Rf() * 0.6f), 0.45f + Rf() * 0.35f, C); }
+		FxEmbers(p, n / 2, C, speed * 0.8f);
+		FxSparks(p, n / 2, C, speed * 1.4f, 0.5f);
+	}
+	private static void FxGlowBall(ImDrawListPtr dl, Vector2 c, float R, FxEl C, float a)
+	{
+		dl.AddCircleFilled(c, R, Fc(C.Glow2, 0.18f * a));
+		dl.AddCircleFilled(c, R * 0.7f, Fc(C.Glow, 0.35f * a));
+		dl.AddCircleFilled(c, R * 0.45f, Fc(C.Glow, 0.7f * a));
+		dl.AddCircleFilled(c, R * 0.25f, Fc(C.Core, a));
+		dl.AddCircleFilled(c, R * 0.12f, Fc(new Vector4(1, 1, 1, 1), a));
+	}
+	// fireball from card a to card b (lob = how high it arcs, 0 = straight); true on the frame it lands
+	private bool FxFireball(ImDrawListPtr dl, FxItem f, (Vector2 Min, Vector2 Max) a, (Vector2 Min, Vector2 Max) b, float p, float travel, float R, float lob, FxEl C, double t)
+	{
+		Vector2 ac = (a.Min + a.Max) / 2, bc = (b.Min + b.Max) / 2;
+		float k = Math.Min(1, p / travel), e = k * k * (1.6f - 0.6f * k);
+		Vector2 Pos(float q) { var m = new Vector2((ac.X + bc.X) / 2, lob != 0 ? Math.Min(ac.Y, bc.Y) - lob : (ac.Y + bc.Y) / 2); float u = 1 - q; return u * u * ac + 2 * u * q * m + q * q * bc; }
+		if (k < 1)
+		{
+			Vector2 h = Pos(e), d = h - Pos(Math.Max(0, e - 0.04f));
+			for (int i = FxN(4); i > 0; i--) FxFlame(h + new Vector2(Rf() - 0.5f, Rf() - 0.5f) * R * 0.6f, -d * 3 + new Vector2(Rf() - 0.5f, Rf() - 0.5f) * 40, R * (0.35f + Rf() * 0.3f), 0.3f + Rf() * 0.25f, C);
+			if (FxN(0.4f) > 0) FxEmbers(h, 1, C, 60);
+			FxGlowBall(dl, h, R * 2.4f, C, 0.35f);
+			FxGlowBall(dl, h, R, C, 1);
+			return false;
+		}
+		if (!f.Fired) { f.Fired = true; f.BoomAt = t; return true; }
+		return false;
+	}
+	private static void FxShock(ImDrawListPtr dl, Vector2 c, float R, float q, FxEl C)
+	{
+		if (q >= 1 || q < 0) return;
+		float r = R * (0.25f + q * 1.1f), w = 7 * (1 - q) + 1;
+		dl.AddCircle(c, r, Fc(C.Glow2, 0.3f * (1 - q)), 48, w * 2.5f);
+		dl.AddCircle(c, r, Fc(C.Glow, 0.9f * (1 - q)), 48, w);
+		FxGlowBall(dl, c, R * (0.4f + q * 0.6f), C, (1 - q) * (1 - q));
+	}
+	// 🔥 Fire board: a flickering line of embers, flames licking outwards, sparks drifting up
+	private void FxBoardFire(ImDrawListPtr dl, (Vector2 Min, Vector2 Max) B, bool top, FxEl C, double t)
+	{
+		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, yE = top ? B.Min.Y - pad : B.Max.Y + pad;
+		var edge = new[] { new Vector2(x0, ym), new Vector2(x0, yE), new Vector2(x1, yE), new Vector2(x1, ym) };
+		var nrm = new[] { new Vector2(-1, 0), new Vector2(0, top ? -1 : 1), new Vector2(1, 0) };
+		var seg = new float[3]; float total = 0;
+		for (int i = 0; i < 3; i++) { seg[i] = Vector2.Distance(edge[i], edge[i + 1]); total += seg[i]; }
+		(Vector2 P, Vector2 N) At(float d) { for (int i = 0; i < 3; i++) { if (d <= seg[i]) return (Vector2.Lerp(edge[i], edge[i + 1], d / Math.Max(1, seg[i])), nrm[i]); d -= seg[i]; } return (edge[3], nrm[2]); }
+		float fl = 0.6f + 0.25f * (float)Math.Sin(t * 13 + (top ? 0 : 2)) + 0.15f * (float)Math.Sin(t * 7.3 + 1);
+		var el4 = edge.ToList();
+		FxLine(dl, el4, Fc(C.Glow2, 0.12f * fl), 12);
+		FxLine(dl, el4, Fc(C.Glow, 0.22f * fl), 6);
+		FxLine(dl, el4, Fc(C.Glow, 0.65f * fl), 2.4f);
+		for (int i = FxN(5); i > 0; i--)
+		{
+			var (p, n) = At(Rf() * total); bool low = n.Y > 0;
+			FxFlame(p, new Vector2(n.X * 22 + (Rf() - 0.5f) * 12, n.Y * 14 - 18 - Rf() * 34), 3.5f + Rf() * 3.5f, low ? 0.25f + Rf() * 0.15f : 0.35f + Rf() * 0.3f, C);
+		}
+		if (FxN(0.15f) > 0) FxEmbers(At(Rf() * total).P, 1, C, 55);
+	}
+
 	// ✨ Nova: pick the element board (venuekit.club sdBoardSet)
 	private void DrawBoardPicker()
 	{
 		if (_sd == null || !_sd.Nova) return;
 		ImGui.TextColored(new Vector4(0.79f, 0.61f, 1f, 1f), "Your Nova board:");
-		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
+		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
 		{
 			ImGui.SameLine();
 			bool on = _sd.Board == id;

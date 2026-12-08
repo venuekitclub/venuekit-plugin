@@ -15,6 +15,7 @@ public sealed partial class Plugin
 	{
 		["electricity"] = new FxEl { Core = new(1, 1, 1, 1), Glow = new(0.5f, 0.86f, 1f, 1), Glow2 = new(0.7f, 0.55f, 1f, 1),
 			Spark = new[] { new Vector4(1, 1, 1, 1), new Vector4(0.75f, 0.95f, 1, 1), new Vector4(0.5f, 0.86f, 1, 1), new Vector4(0.79f, 0.66f, 1, 1) } },
+		["water"] = new FxEl { Core = Hex("#e6fbff"), Glow = Hex("#4fc3ff"), Glow2 = Hex("#1e6bff"), Spark = new[] { Hex("#ffffff"), Hex("#bfefff"), Hex("#4fc3ff"), Hex("#7fd8ff") } },
 		["fire"] = new FxEl { Core = Hex("#fff4c2"), Glow = Hex("#ff8a2a"), Glow2 = Hex("#ff3d1f"),
 			Spark = new[] { Hex("#fff1b0"), Hex("#ffd060"), Hex("#ff9a2e"), Hex("#ff5a1f") },
 			Flame = new[] { Hex("#fff3b8"), Hex("#ffc24a"), Hex("#ff7a1f"), Hex("#e0361a"), Hex("#4a2018") } },
@@ -92,7 +93,7 @@ public sealed partial class Plugin
 			string el = card?.El ?? "";
 			if (!fx || !FxEls.ContainsKey(el)) { i++; continue; }
 			double d = i * 0.55;
-			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
+			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" || el == "water" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });
 			int j = 0;
 			foreach (var x in ev.Where(x => x.SpFrom == e.L))
 				_fx.Add(new FxItem { K = "splash", L = e.L, T = x.SpTo, Row = x.SpTs == "A" ? "me" : "opp", El = x.SpEl != "" ? x.SpEl : el, At = now + d + 0.32 + j++ * 0.12, Dur = 0.7 });
@@ -149,6 +150,28 @@ public sealed partial class Plugin
 					float q = (float)((t - f.BoomAt) / (f.Dur * 0.62));
 					FxShock(dl, bc, bw * (f.Strong ? 1.15f : 0.9f), q, C);
 					if (f.Strong && q < 0.18f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(1, 0.69f, 0.44f, (0.18f - q) * 1.3f)));
+				}
+			}
+			else if ((f.K == "strike" || f.K == "splash") && f.El == "water")
+			{   // 💧 a water jet into the card, splash + ripples
+				bool sp = f.K == "splash";
+				if (!_fxRects.TryGetValue((f.L, sp ? f.Row : f.From), out var a) || !_fxRects.TryGetValue((sp ? f.T : f.L, sp ? f.Row : f.To), out var b)) continue;
+				Vector2 ac = (a.Min + a.Max) / 2, bc = (b.Min + b.Max) / 2; float bw = b.Max.X - b.Min.X;
+				float tr = sp ? 0.45f : 0.4f, wd = bw * (sp ? 0.07f : f.Strong ? 0.13f : 0.1f), bend = sp ? 0 : (f.L % 2 == 1 ? 1 : -1) * bw * 0.25f;
+				float head = Math.Min(1, p / tr), tail = p < tr ? 0 : Math.Min(1, (p - tr) / 0.25f);
+				if (tail < 1) { var h = FxJet(dl, ac, bc, head * head * (3 - 2 * head), tail, t, C, wd, bend); if (head < 1 && FxN(0.6f) > 0) FxDrops(h, 1, C, 80, false); }
+				if (head >= 1 && !f.Fired)
+				{
+					f.Fired = true; f.BoomAt = t; FxDrops(bc, sp ? 16 : f.Strong ? 40 : 28, C, sp ? 220 : f.Strong ? 380 : 300, true);
+					for (int i = 0; i < (sp ? 3 : 6); i++) FxBubble(new Vector2(b.Min.X + Rf() * bw, bc.Y + (Rf() - 0.3f) * (b.Max.Y - b.Min.Y) * 0.4f), C);
+					_fxFlash[(sp ? f.T : f.L, sp ? f.Row : f.To)] = t;
+				}
+				if (f.Fired)
+				{
+					float q = (float)((t - f.BoomAt) / (f.Dur * (1 - tr)));
+					FxRipples(dl, bc, bw * (sp ? 0.6f : f.Strong ? 1.05f : 0.85f), q, C);
+					if (q < 0.35f) for (int k = 5; k >= 1; k--) dl.AddCircleFilled(bc, bw * 0.16f * k, Fc(C.Glow, (0.35f - q) * 0.25f));
+					if (f.Strong && !sp && q < 0.15f) dl.AddRectFilled(B.Min - new Vector2(20, 20), B.Max + new Vector2(20, 20), ImGui.GetColorU32(new Vector4(0.75f, 0.94f, 1, (0.15f - q) * 1.3f)));
 				}
 			}
 			else if (f.K == "ball" || (f.K == "splash" && f.El == "fire"))
@@ -223,6 +246,21 @@ public sealed partial class Plugin
 				dl.AddCircleFilled(q.P, R * 0.3f, Fc(q.Pal[ci], al * 0.8f));
 				continue;
 			}
+			if (q.K == "drop")
+			{   // a water drop: stretched along its path, with a bright core
+				float al = Math.Min(1, a * 1.6f);
+				dl.AddLine(q.P, q.P - q.V * 0.025f, Fc(q.Col, al), q.R * 1.6f);
+				dl.AddCircleFilled(q.P, q.R * 0.55f, Fc(new Vector4(1, 1, 1, 1), al * 0.9f));
+				continue;
+			}
+			if (q.K == "bubble")
+			{   // a bubble: thin ring with a highlight, wobbling up
+				q.V.X += (float)Math.Sin((q.Age + q.Ph) * 7) * 60 * dt;
+				float al = Math.Min(1, a * 1.5f) * Math.Min(1, q.Age * 6) * 0.8f;
+				dl.AddCircle(q.P, q.R, Fc(q.Col, al), 16, 1);
+				dl.AddCircleFilled(q.P - new Vector2(q.R * 0.35f, q.R * 0.35f), q.R * 0.25f, Fc(new Vector4(1, 1, 1, 1), al));
+				continue;
+			}
 			if (q.K == "ember") q.V.X += (float)Math.Sin((q.Age + q.Ph) * 9) * 40 * dt;
 			dl.AddCircleFilled(q.P, q.R * 2.6f * (0.6f + a * 0.6f), Fc(q.Col, a * 0.18f));
 			dl.AddLine(q.P, q.P - q.V * 0.03f, Fc(q.Col, a * 0.6f), q.R * 0.8f);
@@ -235,6 +273,7 @@ public sealed partial class Plugin
 	{
 		if (!FxEls.TryGetValue(el, out var C)) return;
 		if (el == "fire") { FxBoardFire(dl, B, top, C, t); return; }
+		if (el == "water") { FxBoardWater(dl, B, top, C, t); return; }
 		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, y0 = top ? B.Min.Y - pad : ym, y1 = top ? ym : B.Max.Y + pad;
 		var edge = top ? new[] { new Vector2(x0, ym), new Vector2(x0, y0), new Vector2(x1, y0), new Vector2(x1, ym) } : new[] { new Vector2(x0, ym), new Vector2(x0, y1), new Vector2(x1, y1), new Vector2(x1, ym) };
 		var seg = new float[3]; float total = 0;
@@ -341,12 +380,86 @@ public sealed partial class Plugin
 		if (FxN(0.15f) > 0) FxEmbers(At(Rf() * total).P, 1, C, 55);
 	}
 
+	// ---------- 💧 water (website SdFx.html – same numbers) ----------
+	private void FxDrops(Vector2 p, int n, FxEl C, float speed, bool up)
+	{
+		for (int i = 0; i < n; i++)
+		{
+			double ang = up ? -Math.PI / 2 + (FxRnd.NextDouble() - 0.5) * 2.4 : FxRnd.NextDouble() * Math.PI * 2; float v = speed * (0.35f + Rf() * 0.8f);
+			_fxParts.Add(new FxPart { K = "drop", P = p, V = new Vector2((float)Math.Cos(ang) * v, (float)Math.Sin(ang) * v), Life = 0.5f + Rf() * 0.45f, G = 1500, R = 1.2f + Rf() * 2, Col = C.Spark[i % C.Spark.Length] });
+		}
+	}
+	private void FxBubble(Vector2 p, FxEl C, float r = 0) => _fxParts.Add(new FxPart { K = "bubble", P = p, V = new Vector2((Rf() - 0.5f) * 20, -20 - Rf() * 30), Life = 0.9f + Rf() * 0.8f, G = -60, R = r > 0 ? r : 1.5f + Rf() * 2.5f, Col = C.Glow, Ph = Rf() * 6 });
+	private static void FxEllipse(ImDrawListPtr dl, Vector2 c, float rx, float ry, uint col, float th)
+	{
+		const int n = 40; Vector2 prev = c + new Vector2(rx, 0);
+		for (int i = 1; i <= n; i++) { double a = Math.PI * 2 * i / n; var p = c + new Vector2((float)Math.Cos(a) * rx, (float)Math.Sin(a) * ry); dl.AddLine(prev, p, col, th); prev = p; }
+	}
+	private static void FxRipples(ImDrawListPtr dl, Vector2 c, float R, float q, FxEl C)
+	{
+		for (int i = 0; i < 3; i++)
+		{
+			float qq = q - i * 0.16f; if (qq <= 0 || qq >= 1) continue;
+			float rx = R * (0.2f + qq), ry = rx * 0.62f;
+			FxEllipse(dl, c, rx, ry, Fc(C.Glow2, (1 - qq) * 0.25f), 9 * (1 - qq) + 2);
+			FxEllipse(dl, c, rx, ry, Fc(i > 0 ? C.Glow : C.Core, (1 - qq) * 0.85f), 3 * (1 - qq) + 0.8f);
+		}
+	}
+	// the water jet: a curved stream from a to b; returns the head
+	private static Vector2 FxJet(ImDrawListPtr dl, Vector2 ac, Vector2 bc, float head, float tail, double t, FxEl C, float wd, float bend)
+	{
+		Vector2 m = (ac + bc) / 2 + new Vector2(bend, 0);
+		var pts = new List<Vector2>();
+		for (int i = 0; i <= 24; i++)
+		{
+			float q = tail + (head - tail) * i / 24f, u = 1 - q;
+			var p = u * u * ac + 2 * u * q * m + q * q * bc;
+			pts.Add(p + new Vector2((float)Math.Sin(q * 30 - t * 22) * wd * 0.12f, 0));
+		}
+		FxLine(dl, pts, Fc(C.Glow2, 0.14f), wd * 2.6f);
+		FxLine(dl, pts, Fc(C.Glow, 0.45f), wd * 1.5f);
+		FxLine(dl, pts, Fc(C.Glow, 0.85f), wd * 0.75f);
+		FxLine(dl, pts, Fc(C.Core, 0.95f), wd * 0.3f);
+		// flowing highlights
+		float off = (float)(t * 260 % (wd * 2.4f));
+		for (int i = 0; i < pts.Count - 1; i++)
+		{
+			float d = i * Vector2.Distance(pts[0], pts[^1]) / 24f + off;
+			if (d % (wd * 2.4f) < wd * 0.6f) dl.AddLine(pts[i], pts[i + 1], Fc(new Vector4(1, 1, 1, 1), 0.9f), wd * 0.22f);
+		}
+		return pts[^1];
+	}
+	// 💧 Water board: a wave running around the edge, foam on the crests, bubbles rising
+	private void FxBoardWater(ImDrawListPtr dl, (Vector2 Min, Vector2 Max) B, bool top, FxEl C, double t)
+	{
+		float pad = 6, x0 = B.Min.X - pad, x1 = B.Max.X + pad, ym = (B.Min.Y + B.Max.Y) / 2, yE = top ? B.Min.Y - pad : B.Max.Y + pad;
+		var edge = new[] { new Vector2(x0, ym), new Vector2(x0, yE), new Vector2(x1, yE), new Vector2(x1, ym) };
+		var nrm = new[] { new Vector2(-1, 0), new Vector2(0, top ? -1 : 1), new Vector2(1, 0) };
+		var seg = new float[3]; float total = 0;
+		for (int i = 0; i < 3; i++) { seg[i] = Vector2.Distance(edge[i], edge[i + 1]); total += seg[i]; }
+		(Vector2 P, Vector2 N) At(float d) { for (int i = 0; i < 3; i++) { if (d <= seg[i]) return (Vector2.Lerp(edge[i], edge[i + 1], d / Math.Max(1, seg[i])), nrm[i]); d -= seg[i]; } return (edge[3], nrm[2]); }
+		List<Vector2> Wave(float ph, float amp, float sp)
+		{
+			var pts = new List<Vector2>();
+			for (float d = 0; d <= total; d += 6) { var (p, n) = At(d); float o = (float)(Math.Sin(d * 0.045 - t * sp + ph) * amp + Math.Sin(d * 0.11 + t * sp * 0.6 + ph) * amp * 0.35); pts.Add(p + n * o); }
+			return pts;
+		}
+		var w1 = Wave(top ? 0 : 1.3f, 3.2f, 3); var w2 = Wave(top ? 2.2f : 3.5f, 2.4f, -2.2f);
+		FxLine(dl, w1, Fc(C.Glow2, 0.1f), 14); FxLine(dl, w1, Fc(C.Glow, 0.16f), 7); FxLine(dl, w2, Fc(C.Glow, 0.45f), 1.4f); FxLine(dl, w1, Fc(C.Glow, 0.75f), 2.4f); FxLine(dl, w1, Fc(C.Core, 0.8f), 0.9f);
+		for (int k = 0; k < 6; k++)
+		{
+			float d = (float)((t * 90 + k * total / 6 + (top ? 0 : 40)) % total); var (p, n) = At(d); float o = (float)Math.Sin(d * 0.045 - t * 3 + (top ? 0 : 1.3)) * 3.2f;
+			dl.AddCircleFilled(p + n * o, 5, Fc(C.Core, 0.25f)); dl.AddCircleFilled(p + n * o, 2.2f, Fc(new Vector4(1, 1, 1, 1), 0.85f));
+		}
+		if (FxN(0.18f) > 0) { var (p, n) = At(Rf() * total); FxBubble(p + n * 4, C); }
+	}
+
 	// ✨ Blaze + Nova: pick the element board (venuekit.club sdBoardSet; the server sends "nova" = may pick a board)
 	private void DrawBoardPicker()
 	{
 		if (_sd == null || !_sd.Nova) return;
 		ImGui.TextColored(new Vector4(0.79f, 0.61f, 1f, 1f), "Your element board:");
-		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
+		foreach (var (id, label) in new[] { ("", "None"), ("electricity", "Electricity"), ("fire", "Fire"), ("water", "Water") }.Where(x => x.Item1 == "" || _sd.Boards.Contains(x.Item1)))
 		{
 			ImGui.SameLine();
 			bool on = _sd.Board == id;

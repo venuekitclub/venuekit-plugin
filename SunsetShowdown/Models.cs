@@ -9,6 +9,7 @@ internal sealed class SdStats { public int Atk, Hp; public string El = "", Sk = 
 
 internal sealed class Card
 {
+	public Card AsSigned() { var c = (Card)MemberwiseClone(); c.Signed = true; return c; }   // binders: show the signed copy
 	public string Id = "", Name = "", Desc = "", Image = "", Rarity = "common", Finish = "normal", Theme = "dark", Gposer = "", SignedBy = "";
 	public CardPos Pos = new();
 	public string Signature = "";     // /blob/… picture of the signature (signed cards)

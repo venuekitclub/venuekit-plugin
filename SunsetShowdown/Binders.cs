@@ -143,6 +143,7 @@ public sealed partial class Plugin
 		var v = _album.Venues.FirstOrDefault(x => x.Slug == slug);
 		if (v == null) return null;
 		var c = v.Cards.FirstOrDefault(x => x.Id == id) ?? v.Secret.FirstOrDefault(x => x.Id == id);
+		if (c != null && !c.Signed && v.Secret.Any(x => x.Id == id && x.Signed)) c = c.AsSigned();   // you have a signed copy → the binder shows it signed
 		return c == null ? null : (c, v);
 	}
 	private static int Owned(Card c) => c.Locked ? 0 : Math.Max(1, c.Count);

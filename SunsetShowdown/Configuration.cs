@@ -18,6 +18,9 @@ internal sealed class Configuration : IPluginConfiguration
 	public bool ShowStats = false;      // Sunset Showdown values on the cards
 	public string LastVenue = "";
 
-	// during my own match: other players' /random lines are hidden in my chat (only on my screen)
+	// (old) /random rolls – since 0.5.0 venuekit.club rolls, kept so old settings still load
 	public bool HideOtherRolls = true;
+
+	// Venuekit chat: translate other people's messages into my language
+	public bool ChatTranslate = true;
 }

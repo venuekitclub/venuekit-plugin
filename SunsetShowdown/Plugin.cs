@@ -210,6 +210,7 @@ public sealed partial class Plugin : IDalamudPlugin
 				if (Tab("Open a pack", 1)) { DrawPack(); ImGui.EndTabItem(); }
 				if (ShowdownOn && Tab("Showdown", 2)) { DrawShowdown(); ImGui.EndTabItem(); }
 				if (_album?.Binders == true && Tab("Binders", 4)) { DrawBinders(); ImGui.EndTabItem(); }
+				if (ShowdownOn && Tab("Chat", 5)) { DrawGlobalChat(); ImGui.EndTabItem(); }
 				var inbox = _album?.Inbox;
 				if (inbox != null && inbox.Count > 0)
 				{

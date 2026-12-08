@@ -17,6 +17,7 @@ internal sealed class Card
 	public bool Pop;
 	public CardPos? Pos2;
 	public CardPos? SdPos;           // own picture position for the Sunset Showdown view (null = use Pos)
+	public bool Win;                 // one picture position for all views: the normal card shows the Showdown picture through its window
 	public string SdTitle = "";
 	public bool Full, Locked, SoldOut, Signed, IsNew;
 	public int Number, Total, Count, Limit, Serial;
@@ -39,6 +40,7 @@ internal sealed class Card
 		};
 		if (c.TryGetProperty("pos", out var p) && p.ValueKind == JsonValueKind.Object)
 			x.Pos = new CardPos { X = J.Num(p, "x"), Y = J.Num(p, "y"), Z = J.Num(p, "z", 100) };
+		x.Win = J.Bool(c, "win");
 		if (c.TryGetProperty("sdPos", out var sp) && sp.ValueKind == JsonValueKind.Object)
 		{
 			var q = new CardPos { X = J.Num(sp, "x"), Y = J.Num(sp, "y"), Z = J.Num(sp, "z", 100) };

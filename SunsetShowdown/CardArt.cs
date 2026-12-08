@@ -268,7 +268,8 @@ internal static class CardArt
 		{
 			Vector2 aa = new(a.X + pad, artTop), ab = new(b.X - pad, artBot);
 			dl.AddRectFilled(aa, ab, U(new Vector4(0, 0, 0, 0.35f)), w * 0.03f);
-			Art(dl, tex, c, c.Pos, aa, ab, w * 0.03f, ImDrawFlags.RoundCornersAll, a, b, w, o);
+			if (c.Win && c.Image2 == "") { Picture(dl, tex, c.Image, c.Pos, a, new Vector2(b.X, a.Y + (b.Y - a.Y) * 0.66f), 0, ImDrawFlags.None, aa, ab); Signature(dl, tex, c, aa, ab, o); }   // the Showdown picture through the window
+			else Art(dl, tex, c, c.Pos, aa, ab, w * 0.03f, ImDrawFlags.RoundCornersAll, a, b, w, o);
 			dl.AddRect(aa, ab, U(A(rc, 0.7f)), w * 0.03f, ImDrawFlags.None, Math.Max(1f, w * 0.01f));
 			// description
 			if (o.Desc && w >= 120 && c.Desc != "")

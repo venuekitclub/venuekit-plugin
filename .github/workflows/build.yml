@@ -39,11 +39,17 @@ jobs:
         shell: pwsh
         run: dotnet build SunsetShowdown/SunsetShowdown.csproj -c Release -p:Platform=x64
 
+      - name: Build Gift Exchange
+        id: gx
+        continue-on-error: true
+        shell: pwsh
+        run: dotnet build GiftExchange/GiftExchange.csproj -c Release -p:Platform=x64
+
       - name: List zips
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          foreach ($z in @("out\Venuekit\latest.zip", "out-sd\SunsetShowdown\latest.zip")) {
+          foreach ($z in @("out\Venuekit\latest.zip", "out-sd\SunsetShowdown\latest.zip", "out-gx\GiftExchange\latest.zip")) {
             if (Test-Path $z) { "== $z"; [System.IO.Compression.ZipFile]::OpenRead("$PWD\$z").Entries | ForEach-Object { "$($_.FullName)  $($_.Length)" } }
             else { "== $z missing" }
           }
@@ -58,7 +64,8 @@ jobs:
           $list = @()
           $plugins = @(
             @{ Name = "Venuekit"; Out = "out\Venuekit"; Prefix = "v"; Title = "Venuekit" },
-            @{ Name = "SunsetShowdown"; Out = "out-sd\SunsetShowdown"; Prefix = "sd-v"; Title = "Sunset Showdown" }
+            @{ Name = "SunsetShowdown"; Out = "out-sd\SunsetShowdown"; Prefix = "sd-v"; Title = "Sunset Showdown" },
+            @{ Name = "GiftExchange"; Out = "out-gx\GiftExchange"; Prefix = "gx-v"; Title = "Gift Exchange" }
           )
           foreach ($p in $plugins) {
             $prev = $old | Where-Object { $_.InternalName -eq $p.Name } | Select-Object -First 1
@@ -93,8 +100,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { git commit -m "repo.json [skip ci]"; git push }
 
       - name: Fail if a build failed
-        if: steps.vk.outcome == 'failure' || steps.sd.outcome == 'failure'
+        if: steps.vk.outcome == 'failure' || steps.sd.outcome == 'failure' || steps.gx.outcome == 'failure'
         shell: pwsh
         run: |
-          "Venuekit: ${{ steps.vk.outcome }} · Sunset Showdown: ${{ steps.sd.outcome }}"
+          "Venuekit: ${{ steps.vk.outcome }} · Sunset Showdown: ${{ steps.sd.outcome }} · Gift Exchange: ${{ steps.gx.outcome }}"
           exit 1

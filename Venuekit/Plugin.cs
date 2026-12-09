@@ -72,6 +72,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	private sealed class Drink { public string id = "", name = "", cat = "", note = ""; public List<string> ing = new(), items = new(); }
 	private sealed class Info
 	{
+		public bool toolsShouts;   // the owner lets the optional Venuekit Tools plugin send the shout plan
 		public string venue = "", me = "";
 		public bool canPlace, here;
 		public List<(string key, string label)> places = new();
@@ -124,11 +125,32 @@ public sealed partial class Plugin : IDalamudPlugin
 		Services.PluginInterface.UiBuilder.OpenConfigUi += Toggle;
 		Services.Framework.Update += OnUpdate;
 		Services.Chat.ChatMessage += OnChat;
+		// bridge for the optional Venuekit Tools plugin: which venues are connected and where you are (this plugin itself never automates anything)
+		_ipcLink = Services.PluginInterface.GetIpcProvider<string>("Venuekit.Tools.Link");
+		_ipcLink.RegisterFunc(IpcLink);
+		_ipcAlive = Services.PluginInterface.GetIpcSubscriber<bool>("VenuekitTools.Alive");
+	}
+
+	private readonly Dalamud.Plugin.Ipc.ICallGateProvider<string> _ipcLink;
+	private readonly Dalamud.Plugin.Ipc.ICallGateSubscriber<bool> _ipcAlive;
+	private bool _toolsAlive; private DateTime _toolsCheck = DateTime.MinValue;
+	private bool ToolsAlive()
+	{
+		if (DateTime.UtcNow < _toolsCheck) return _toolsAlive;
+		_toolsCheck = DateTime.UtcNow.AddSeconds(10);
+		try { _toolsAlive = _ipcAlive.InvokeFunc(); } catch { _toolsAlive = false; }
+		return _toolsAlive;
+	}
+	private string IpcLink()
+	{
+		try { return JsonSerializer.Serialize(new { b = _cfg.BaseUrl, place = _place, active = Active?.Slug ?? "", links = _cfg.Links.Select(l => new { slug = l.Slug, key = l.Key, venue = l.Venue }).ToList() }); }
+		catch { return "{}"; }
 	}
 
 	public void Dispose()
 	{
 		Services.Chat.ChatMessage -= OnChat;
+		try { _ipcLink.UnregisterFunc(); } catch { }
 		Services.Framework.Update -= OnUpdate;
 		Services.PluginInterface.UiBuilder.Draw -= Draw;
 		Services.PluginInterface.UiBuilder.OpenMainUi -= Toggle;
@@ -355,6 +377,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	{
 		Info? info = L(l).info;
 		if (info?.night == null || !Can("shouts", l)) return;
+		if (info.toolsShouts && ToolsAlive()) return;   // Venuekit Tools sends the shouts – no reminder on top
 		long now = Now;
 		foreach (var s in info.shouts)
 			foreach (long d in s.due)
@@ -573,6 +596,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		i.logo = Str(r, "logo");
 		i.canPay = Bool(r, "canPay");
 		i.canAcc = Bool(r, "canAcc");
+		if (r.TryGetProperty("tools", out var tl) && tl.ValueKind == JsonValueKind.Object) i.toolsShouts = Bool(tl, "shouts");
 		if (r.TryGetProperty("countGil", out var cg) && cg.ValueKind == JsonValueKind.False) i.countGil = false;
 		if (r.TryGetProperty("myPay", out var mp) && mp.ValueKind == JsonValueKind.Object)
 			i.myPay = new MyPay { wage = Num(mp, "wage"), takings = Num(mp, "takings"), toPay = Num(mp, "toPay"), settled = Bool(mp, "settled"), currency = Str(mp, "currency") };

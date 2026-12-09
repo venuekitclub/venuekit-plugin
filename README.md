@@ -5,6 +5,7 @@ This repository has three plugins for [venuekit.club](https://venuekit.club):
 - **Venuekit** (`Venuekit/`) – the in-game companion for venue staff
 - **Sunset Showdown** (`SunsetShowdown/`) – your trading card album in the game (`/showdown`): connect it with a code from your album on venuekit.club/cards, see your cards, open booster packs
 - **Gift Exchange** (`GiftExchange/`) – Secret Santa for your group (`/gift`): collect the gifts, draw (nobody gets their own), hand them out. Everything stays on your PC.
+- **Venuekit Tools** (`VenuekitTools/`) – optional automation add-on for the Venuekit plugin (`/vktools`): pay staff with one click, send the shout plan by itself. Only works where the venue owner switched it on. Automation is against the Square Enix terms of service – use at your own risk.
 
 ## Venuekit (staff)
 
@@ -20,7 +21,7 @@ The plugins never send chat messages by themselves: a shout (Venuekit) or a /ran
 ## Install
 1. In-game: `/xlsettings` → **Experimental** → **Custom Plugin Repositories**
 2. Add `https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/repo.json`, tick the box, save
-3. `/xlplugins` → search **Venuekit**, **Sunset Showdown** or **Gift Exchange** → install
+3. `/xlplugins` → search **Venuekit**, **Sunset Showdown**, **Gift Exchange** or **Venuekit Tools** → install
 4. Venuekit: type `/vk` and enter your connect code. Sunset Showdown: type `/showdown` and enter the code from your album.
 
 ## License

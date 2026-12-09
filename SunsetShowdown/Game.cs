@@ -577,12 +577,9 @@ public sealed partial class Plugin
 		}
 		Status();
 		if (g == null) { ImGui.TextColored(Muted, "Loading the match..."); return; }
-		// the match chat is always open: on the right (wide window) or at the bottom.
-		// Wide window: the battle log sits on the left of the field, so the whole match fits on one screen.
-		float full = ImGui.GetContentRegionAvail().X, chatW = full >= 760 ? 290 : 0, logW = full >= 1080 && g.Status != "pick" ? 240 : 0;
-		_logSide = logW > 0;
-		if (logW > 0) { DrawBattleLog(g, new Vector2(logW, 0)); ImGui.SameLine(0, 8); }
-		if (chatW > 0) ImGui.BeginChild("##sdmain", new Vector2(full - chatW - logW - (logW > 0 ? 16 : 8), 0));
+		// the match chat is always open: on the right (wide window) or at the bottom – with a tab for the battle log
+		float full = ImGui.GetContentRegionAvail().X, chatW = full >= 760 ? 290 : 0;
+		if (chatW > 0) ImGui.BeginChild("##sdmain", new Vector2(full - chatW - 8, 0));
 		else ImGui.BeginChild("##sdmain", new Vector2(0, Math.Max(200, ImGui.GetContentRegionAvail().Y - 190)));
 		DrawGameMain(g);
 		ImGui.EndChild();
@@ -668,28 +665,10 @@ public sealed partial class Plugin
 		ImGui.Separator();
 		DrawAction(g);
 		ImGui.Spacing();
-		if (!_logSide && ImGui.CollapsingHeader("Battle log"))
-		{
-			ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
-			foreach (var e in Enumerable.Reverse(g.Log)) { string t = EvText(e, g); if (t != "") ImGui.TextColored(e.S == "B" ? Muted : new Vector4(0.9f, 0.9f, 0.92f, 1), t); }
-			ImGui.PopTextWrapPos();
-		}
 		ImGui.EndChild();
 	}
 
-	private bool _logSide;   // the battle log is shown on the left of the field (wide window)
-	private void DrawBattleLog(Game g, Vector2 size)
-	{
-		ImGui.BeginChild("##sdlog", size);
-		ImGui.TextColored(Fire, "Battle log");
-		ImGui.Separator();
-		ImGui.BeginChild("##sdlogl", new Vector2(0, 0));
-		ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
-		foreach (var e in Enumerable.Reverse(g.Log)) { string t = EvText(e, g); if (t != "") ImGui.TextColored(e.S == "B" ? Muted : new Vector4(0.9f, 0.9f, 0.92f, 1), t); }
-		ImGui.PopTextWrapPos();
-		ImGui.EndChild();
-		ImGui.EndChild();
-	}
+	private bool _logTab;   // the chat panel shows the battle log instead of the chat
 
 	private Vector2 _fighterMin;   // where the last card was drawn (effects)
 	private void DrawFighter(ImDrawListPtr dl, Fighter? f, float w, bool switching)
@@ -853,7 +832,27 @@ public sealed partial class Plugin
 	private void DrawMatchChat(Game g, Vector2 size)
 	{
 		ImGui.BeginChild("##sdchat", size);
-		ImGui.TextColored(Fire, "Match chat");
+		// tabs: chat ⇄ battle log
+		void Tab(string label, bool on, bool log)
+		{
+			if (on) ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.25f, 0.4f, 0.55f, 1));
+			if (ImGui.SmallButton(label)) _logTab = log;
+			if (on) ImGui.PopStyleColor();
+		}
+		Tab("Match chat##tabc", !_logTab, false);
+		ImGui.SameLine(0, 4);
+		Tab("Battle log##tabl", _logTab, true);
+		if (_logTab)
+		{
+			ImGui.BeginChild("##sdlogl", new Vector2(0, 0));
+			ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
+			if (g.Log.Count == 0) ImGui.TextColored(Muted, "Nothing happened yet.");
+			foreach (var e in Enumerable.Reverse(g.Log)) { string t = EvText(e, g); if (t != "") ImGui.TextColored(e.S == "B" ? Muted : new Vector4(0.9f, 0.9f, 0.92f, 1), t); }
+			ImGui.PopTextWrapPos();
+			ImGui.EndChild();
+			ImGui.EndChild();
+			return;
+		}
 		float inputH = g.Ai ? ImGui.GetTextLineHeightWithSpacing() : ImGui.GetFrameHeightWithSpacing() + 4;
 		ImGui.BeginChild("##sdmsgs", new Vector2(0, -inputH));
 		bool atEnd = ImGui.GetScrollY() >= ImGui.GetScrollMaxY() - 20;

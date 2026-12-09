@@ -577,9 +577,12 @@ public sealed partial class Plugin
 		}
 		Status();
 		if (g == null) { ImGui.TextColored(Muted, "Loading the match..."); return; }
-		// the match chat is always open: on the right (wide window) or at the bottom
-		float full = ImGui.GetContentRegionAvail().X, chatW = full >= 760 ? 290 : 0;
-		if (chatW > 0) ImGui.BeginChild("##sdmain", new Vector2(full - chatW - 8, 0));
+		// the match chat is always open: on the right (wide window) or at the bottom.
+		// Wide window: the battle log sits on the left of the field, so the whole match fits on one screen.
+		float full = ImGui.GetContentRegionAvail().X, chatW = full >= 760 ? 290 : 0, logW = full >= 1080 && g.Status != "pick" ? 240 : 0;
+		_logSide = logW > 0;
+		if (logW > 0) { DrawBattleLog(g, new Vector2(logW, 0)); ImGui.SameLine(0, 8); }
+		if (chatW > 0) ImGui.BeginChild("##sdmain", new Vector2(full - chatW - logW - (logW > 0 ? 16 : 8), 0));
 		else ImGui.BeginChild("##sdmain", new Vector2(0, Math.Max(200, ImGui.GetContentRegionAvail().Y - 190)));
 		DrawGameMain(g);
 		ImGui.EndChild();
@@ -665,12 +668,26 @@ public sealed partial class Plugin
 		ImGui.Separator();
 		DrawAction(g);
 		ImGui.Spacing();
-		if (ImGui.CollapsingHeader("Battle log"))
+		if (!_logSide && ImGui.CollapsingHeader("Battle log"))
 		{
 			ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
 			foreach (var e in Enumerable.Reverse(g.Log)) { string t = EvText(e, g); if (t != "") ImGui.TextColored(e.S == "B" ? Muted : new Vector4(0.9f, 0.9f, 0.92f, 1), t); }
 			ImGui.PopTextWrapPos();
 		}
+		ImGui.EndChild();
+	}
+
+	private bool _logSide;   // the battle log is shown on the left of the field (wide window)
+	private void DrawBattleLog(Game g, Vector2 size)
+	{
+		ImGui.BeginChild("##sdlog", size);
+		ImGui.TextColored(Fire, "Battle log");
+		ImGui.Separator();
+		ImGui.BeginChild("##sdlogl", new Vector2(0, 0));
+		ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X);
+		foreach (var e in Enumerable.Reverse(g.Log)) { string t = EvText(e, g); if (t != "") ImGui.TextColored(e.S == "B" ? Muted : new Vector4(0.9f, 0.9f, 0.92f, 1), t); }
+		ImGui.PopTextWrapPos();
+		ImGui.EndChild();
 		ImGui.EndChild();
 	}
 

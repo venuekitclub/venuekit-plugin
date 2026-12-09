@@ -21,7 +21,7 @@ namespace VenuekitTools;
 //     check that the gil really left, mark it paid on venuekit.club, optional /tell.
 //   • Shouts: the venue's shout plan is sent by itself – opening hours only, at the venue only, at least shoutMin minutes apart.
 // The connection (venue, key, where you are) comes from the Venuekit plugin (IPC "Venuekit.Tools.Link").
-public sealed unsafe class Plugin : IDalamudPlugin
+public sealed class Plugin : IDalamudPlugin
 {
 	private const long MaxTrade = 1_000_000;
 	private static readonly Vector4 Ice = new(0.55f, 0.85f, 1f, 1f), Fire = new(1f, 0.6f, 0.25f, 1f), Muted = new(0.65f, 0.65f, 0.7f, 1f), Good = new(0.45f, 0.9f, 0.55f, 1f), Bad = new(1f, 0.45f, 0.45f, 1f);
@@ -175,7 +175,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
 	{
 		while (_queue.Count > 0 && _queue[0].at <= DateTime.UtcNow) { SendOne(_queue[0].msg); _queue.RemoveAt(0); }
 	}
-	private static void SendOne(string msg)
+	private static unsafe void SendOne(string msg)
 	{
 		try
 		{
@@ -257,8 +257,8 @@ public sealed unsafe class Plugin : IDalamudPlugin
 	private readonly Dictionary<string, long> _paidSoFar = new();   // person|area|week → gil already traded (a cancelled payout goes on from there)
 	private static string PKey(PayLine l, string week) => l.Person + "|" + l.Area + "|" + week;
 
-	private static long Gil() { var im = InventoryManager.Instance(); return im == null ? 0 : im->GetInventoryItemCount(1); }
-	private static int TradeState() { var im = InventoryManager.Instance(); return im == null ? 0 : (int)im->TradeLocalState; }
+	private static unsafe long Gil() { var im = InventoryManager.Instance(); return im == null ? 0 : im->GetInventoryItemCount(1); }
+	private static unsafe int TradeState() { var im = InventoryManager.Instance(); return im == null ? 0 : (int)im->TradeLocalState; }
 
 	private IPlayerCharacter? Find(PayLine l)
 	{
@@ -301,19 +301,19 @@ public sealed unsafe class Plugin : IDalamudPlugin
 		if (_trade != null) Echo(why);
 		_trade = null;
 	}
-	private static AtkUnitBase* Addon(string name)
+	private static unsafe AtkUnitBase* Addon(string name)
 	{
 		var a = RaptureAtkUnitManager.Instance()->GetAddonByName(name);
 		return a != null && a->IsVisible ? a : null;
 	}
-	private static void Click(AtkUnitBase* a, int v, bool close)
+	private static unsafe void Click(AtkUnitBase* a, int v, bool close)
 	{
 		var val = stackalloc AtkValue[1];
-		val[0].Type = FFXIVClientStructs.FFXIV.Component.GUI.ValueType.Int;
+		val[0].Type = AtkValueType.Int;
 		val[0].Int = v;
 		a->FireCallback(1, val, close);
 	}
-	private void TradeStep()
+	private unsafe void TradeStep()
 	{
 		var j = _trade;
 		if (j == null) return;

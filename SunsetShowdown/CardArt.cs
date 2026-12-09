@@ -259,7 +259,9 @@ internal static class CardArt
 		}
 		// name + rarity gem
 		float gem = w * 0.036f;
-		Text(dl, new Vector2(a.X + pad, a.Y + pad * 0.8f), nameS, fg, Fit(c.Name, nameS, w - pad * 3 - gem * 2), c.Full);
+		bool vk = VkRank.On(c);
+		Text(dl, new Vector2(a.X + pad, a.Y + pad * 0.8f), nameS, (vk ? VkRank.NameColor(c, o.Time) : null) ?? fg, Fit(c.Name, nameS, w - pad * 3 - gem * 2), c.Full || vk);
+		if (vk) rc = VkRank.LabelColor(c, o.Time);
 		dl.AddCircleFilled(new Vector2(b.X - pad - gem, a.Y + pad * 0.8f + nameS / 2), gem, U(rc));
 		dl.AddCircle(new Vector2(b.X - pad - gem, a.Y + pad * 0.8f + nameS / 2), gem, U(new Vector4(1, 1, 1, 0.6f)), 0, 1);
 
@@ -280,7 +282,7 @@ internal static class CardArt
 			}
 		}
 		// foot: venue · rarity #n/total
-		string no = RarityName(c.Rarity) + (c.Rarity == "secret" || c.Signed ? "" : " · #" + (c.Number > 0 ? c.Number.ToString() : "?") + (c.Total > 0 ? "/" + c.Total : ""));
+		string no = (vk ? VkRank.Label(c) : RarityName(c.Rarity)) + (c.Rarity == "secret" || c.Signed ? "" : " · #" + (c.Number > 0 ? c.Number.ToString() : "?") + (c.Total > 0 ? "/" + c.Total : ""));
 		float nw = TextW(no, footS);
 		Text(dl, new Vector2(b.X - pad - nw, b.Y - footH + footS * 0.35f), footS, A(rc, 1f), no, c.Full);
 		Text(dl, new Vector2(a.X + pad, b.Y - footH + footS * 0.35f), footS, fg2, Fit(v.Name, footS, w - pad * 3 - nw), c.Full);
@@ -295,15 +297,19 @@ internal static class CardArt
 			dl.AddRectFilledMultiColor(new Vector2(bx - bw2, a.Y), new Vector2(bx, b.Y), t0, t1, t1, t0);
 			dl.AddRectFilledMultiColor(new Vector2(bx, a.Y), new Vector2(bx + bw2, b.Y), t1, t0, t0, t1);
 		}
+		if (vk) VkRank.Overlay(dl, c, a, w, o.Time);   // rank effect of an official Venuekit card
 		dl.PopClipRect();
 
 		// frame
+		if (vk) VkRank.Frame(dl, c, a, b, r, w, o.Time);
+		else {
 		Vector4 frame = c.Finish == "gold" ? new Vector4(1f, 0.82f, 0.35f, 1f) : c.Finish == "rainbow" ? HueColor((float)o.Time * 0.2f) : rc;
 		dl.AddRect(a, b, U(frame), r, ImDrawFlags.None, Math.Max(1.5f, w * 0.022f));
 		if (c.Rarity == "legendary" || c.Rarity == "secret")
 		{
 			float p = 0.5f + 0.5f * (float)Math.Sin(o.Time * 2.4 + c.Number);
 			dl.AddRect(a - new Vector2(1, 1), b + new Vector2(1, 1), U(A(frame, 0.25f + 0.3f * p)), r + 1, ImDrawFlags.None, 2);
+		}
 		}
 
 		// badges
@@ -454,15 +460,15 @@ internal static class CardArt
 				dl.AddText(ImGui.GetFont(), ns, np + d, U(A(ec, 0.45f)), c.Name);
 			}
 			dl.AddText(ImGui.GetFont(), ns, np + new Vector2(0, Math.Max(1f, w * 0.008f)), U(new Vector4(0, 0, 0, 0.8f)), c.Name);
-			Vector4 nc = c.Rarity == "secret" ? HueColor((float)o.Time * 0.15f) : white;
+			Vector4 nc = (VkRank.On(c) ? VkRank.NameColor(c, o.Time) : null) ?? (c.Rarity == "secret" ? HueColor((float)o.Time * 0.15f) : white);
 			dl.AddText(ImGui.GetFont(), ns, np, U(nc), c.Name);
 		}
 		// ---- foot
 		{
 			float y = b.Y - footH - w * 0.04f;
-			string no = RarityName(c.Rarity).ToUpperInvariant() + (c.Rarity == "secret" || c.Signed ? "" : " · #" + (c.Number > 0 ? c.Number.ToString() : "?") + (c.Total > 0 ? "/" + c.Total : ""));
+			string no = (VkRank.On(c) ? VkRank.Label(c) : RarityName(c.Rarity)).ToUpperInvariant() + (c.Rarity == "secret" || c.Signed ? "" : " · #" + (c.Number > 0 ? c.Number.ToString() : "?") + (c.Total > 0 ? "/" + c.Total : ""));
 			float nw = TextW(no, fs);
-			Text(dl, new Vector2(b.X - pad - nw, y + fs * 0.3f), fs, rc, no, true);
+			Text(dl, new Vector2(b.X - pad - nw, y + fs * 0.3f), fs, VkRank.On(c) ? VkRank.LabelColor(c, o.Time) : rc, no, true);
 			float lx = a.X + pad;
 			var logo = tex.Get(v.Logo);
 			if (logo != null)
@@ -489,9 +495,11 @@ internal static class CardArt
 			dl.AddRectFilledMultiColor(new Vector2(bx - bw2, a.Y), new Vector2(bx, b.Y), t0, t1, t1, t0);
 			dl.AddRectFilledMultiColor(new Vector2(bx, a.Y), new Vector2(bx + bw2, b.Y), t1, t0, t0, t1);
 		}
+		if (VkRank.On(c)) VkRank.Overlay(dl, c, a, w, o.Time);   // rank effect of an official Venuekit card
 		dl.PopClipRect();
-		// frame: rarity outside, element line + glow inside
-		dl.AddRect(a, b, U(c.Finish == "gold" ? new Vector4(1f, 0.82f, 0.35f, 1f) : Mix(rc, new Vector4(0.75f, 0.78f, 0.82f, 1f), c.Rarity == "common" ? 0.6f : 0f)), r, ImDrawFlags.None, Math.Max(2f, w * 0.03f));
+		// frame: rarity outside (rank frame for Venuekit cards), element line + glow inside
+		if (VkRank.On(c)) VkRank.Frame(dl, c, a, b, r, w, o.Time);
+		else dl.AddRect(a, b, U(c.Finish == "gold" ? new Vector4(1f, 0.82f, 0.35f, 1f) : Mix(rc, new Vector4(0.75f, 0.78f, 0.82f, 1f), c.Rarity == "common" ? 0.6f : 0f)), r, ImDrawFlags.None, Math.Max(2f, w * 0.03f));
 		float ins = Math.Max(2f, w * 0.03f);
 		dl.AddRect(a + new Vector2(ins, ins), b - new Vector2(ins, ins), U(ec), r - ins * 0.6f, ImDrawFlags.None, Math.Max(1f, w * 0.012f));
 		dl.AddRect(a + new Vector2(ins * 1.8f, ins * 1.8f), b - new Vector2(ins * 1.8f, ins * 1.8f), U(A(ec, 0.25f)), r - ins, ImDrawFlags.None, Math.Max(1f, w * 0.02f));

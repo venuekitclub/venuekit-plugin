@@ -63,5 +63,36 @@
     "DownloadLinkTesting": "https://github.com/venuekitclub/venuekit-plugin/releases/download/sd-v0.7.11/latest.zip",
     "IsTestingExclusive": false,
     "LastUpdate": 1796801012
+  },
+  {
+    "Author": "Venuekit",
+    "Name": "Gift Exchange",
+    "InternalName": "GiftExchange",
+    "AssemblyVersion": "1.0.0",
+    "Description": "A small helper for a gift exchange (Secret Santa) in the game, made for the host who collects all the gifts.\n\n- Collect: add each person with the item they gave you – target or right-click a player to take their name.\n- Draw: one click gives every gift to a random person who also gave one – never their own.\n- Hand out: see who gets what, target the person with one click, tick off what you handed over, copy the list.\n\nEverything stays on your PC: no server, no account, and the plugin never sends chat messages.\n\nCommand: /gift (or /giftexchange)",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/venuekitclub/venuekit-plugin",
+    "Tags": [
+      "gift",
+      "secret santa",
+      "christmas",
+      "event",
+      "social",
+      "venue"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "IconUrl": "https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/GiftExchange/images/icon.png",
+    "Punchline": "Secret Santa for your FFXIV group – collect the gifts, draw, hand them out.",
+    "Changelog": "1.0.0\n- First version: collect gifts, draw (never your own), hand out with a checklist.",
+    "AcceptsFeedback": true,
+    "DownloadLinkInstall": "https://github.com/venuekitclub/venuekit-plugin/releases/download/gx-v1.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/venuekitclub/venuekit-plugin/releases/download/gx-v1.0.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/venuekitclub/venuekit-plugin/releases/download/gx-v1.0.0/latest.zip",
+    "IsTestingExclusive": false,
+    "LastUpdate": 1796805408
   }
 ]

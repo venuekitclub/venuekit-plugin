@@ -112,6 +112,7 @@ public sealed partial class Plugin
 	{
 		var d = SdData.Parse(await Sd("sdData"));
 		await Services.Framework.RunOnFrameworkThread(() => _sd = d);
+		LoadQuests();   // weekly quests: fresh progress after every match
 	});
 
 	private void OpenGame(string id)
@@ -389,6 +390,7 @@ public sealed partial class Plugin
 			if (ImGui.SmallButton("Copy album link")) { ImGui.SetClipboardText(_cfg.BaseUrl + "/cards?u=" + _album.Did); Services.Chat.Print("[Sunset Showdown] Album link copied."); }
 		}
 		Status();
+		DrawQuests();
 		ImGui.Spacing();
 		ImGui.Separator();
 		ImGui.TextColored(Fire, "Your Showdowns");

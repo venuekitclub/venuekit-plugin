@@ -11,15 +11,17 @@ internal sealed class Sup
 	public string Tier = "";
 	public string Vk = "";          // Venuekit team role (e.g. "Owner") – a crown before the name
 	public Vector4? C1, C2;
+	public bool Xmas;               // event badge Christmas 2026 (advent calendar) – after the name
 
 	// { t, c, c2 } (other players) or { tier, active, color, color2 } (own album)
 	public static Sup? Parse(JsonElement e, string key)
 	{
 		if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(key, out var s) || s.ValueKind != JsonValueKind.Object) return null;
 		string t = J.Str(s, "t"), vk = J.Str(s, "vk");
+		bool xm = s.TryGetProperty("ev", out var ev) && ev.ValueKind == JsonValueKind.Array && ev.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "xmas26");
 		if (t == "" && J.Bool(s, "active")) t = J.Str(s, "tier");
-		if (t != "spark" && t != "blaze" && t != "nova") { if (vk == "") return null; t = ""; }
-		return new Sup { Tier = t, Vk = vk, C1 = CardArt.Hex(J.Str(s, "c") != "" ? J.Str(s, "c") : J.Str(s, "color")), C2 = CardArt.Hex(J.Str(s, "c2") != "" ? J.Str(s, "c2") : J.Str(s, "color2")) };
+		if (t != "spark" && t != "blaze" && t != "nova") { if (vk == "" && !xm) return null; t = ""; }
+		return new Sup { Tier = t, Vk = vk, Xmas = xm, C1 = CardArt.Hex(J.Str(s, "c") != "" ? J.Str(s, "c") : J.Str(s, "color")), C2 = CardArt.Hex(J.Str(s, "c2") != "" ? J.Str(s, "c2") : J.Str(s, "color2")) };
 	}
 }
 
@@ -82,6 +84,28 @@ internal static class SupDraw
 		if (sup.Vk != "") Team(sup, time);
 		if (sup.Tier != "") Badge(sup.Tier, time);
 		Colored(name, sup, fallback, time);
+		if (sup.Xmas) { ImGui.SameLine(0, 4); XmasBadge(time); }
+	}
+
+	// Christmas 2026 (advent calendar): a little tree with a star in a golden ring – like on the website
+	public static void XmasBadge(double time)
+	{
+		float s = ImGui.GetTextLineHeight();
+		ImGui.Dummy(new Vector2(s, s));
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Christmas 2026 · advent calendar");
+		var dl = ImGui.GetWindowDrawList();
+		Vector2 a = ImGui.GetItemRectMin(), c = a + new Vector2(s / 2, s / 2);
+		float k = s / 100f;
+		Vector2 P(float x, float y) => a + new Vector2(x, y) * k;
+		var gold = new Vector4(1f, 0.83f, 0.42f, 1f);
+		dl.AddCircleFilled(c, s * 0.46f, U(new Vector4(0.23f, 0.05f, 0.09f, 1)));
+		dl.AddCircle(c, s * 0.46f, U(gold), 24, Math.Max(1, 6 * k));
+		dl.AddTriangleFilled(P(50, 22), P(32, 48), P(68, 48), U(new Vector4(0.18f, 0.62f, 0.36f, 1)));
+		dl.AddTriangleFilled(P(50, 36), P(26, 68), P(74, 68), U(new Vector4(0.18f, 0.62f, 0.36f, 1)));
+		dl.AddRectFilled(P(45, 68), P(55, 77), U(new Vector4(0.48f, 0.29f, 0.14f, 1)));
+		float tw = 0.75f + 0.25f * (float)Math.Sin(time * 3);
+		dl.AddCircleFilled(P(50, 19), 5.5f * k, U(new Vector4(gold.X, gold.Y, gold.Z, tw)));
+		dl.AddCircleFilled(P(44, 45), 3 * k, U(new Vector4(1f, 0.35f, 0.43f, 1))); dl.AddCircleFilled(P(57, 55), 3 * k, U(new Vector4(1f, 0.35f, 0.43f, 1))); dl.AddCircleFilled(P(60, 64), 3 * k, U(new Vector4(0.5f, 0.86f, 1f, 1)));
 	}
 
 	// Venuekit team: the Venuekit logo in the person's own colours, with a shimmer running over it (website: SupportRender vkLogoSvg)

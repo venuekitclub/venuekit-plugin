@@ -27,7 +27,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
 	private static readonly Vector4 Ice = new(0.55f, 0.85f, 1f, 1f), Fire = new(1f, 0.6f, 0.25f, 1f), Muted = new(0.65f, 0.65f, 0.7f, 1f), Good = new(0.45f, 0.9f, 0.55f, 1f), Bad = new(1f, 0.45f, 0.45f, 1f);
 
 	private readonly Configuration _cfg;
-	private readonly Api _api;
+	private readonly VenuekitApi _api;
 	private readonly ICallGateSubscriber<string> _ipcLink;
 	private readonly ICallGateProvider<bool> _ipcAlive;
 	private bool _open;
@@ -61,7 +61,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
 		_cfg = c ?? new Configuration();
 		_cfg.ShoutsDone ??= new(); _cfg.LastShout ??= new();
 		string ver = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0";
-		_api = new Api("https://venuekit.club", ver);
+		_api = new VenuekitApi("https://venuekit.club", ver);
 		_ipcLink = Services.PluginInterface.GetIpcSubscriber<string>("Venuekit.Tools.Link");
 		_ipcAlive = Services.PluginInterface.GetIpcProvider<bool>("VenuekitTools.Alive");
 		_ipcAlive.RegisterFunc(() => true);
@@ -306,7 +306,7 @@ public sealed unsafe class Plugin : IDalamudPlugin
 		var a = RaptureAtkUnitManager.Instance()->GetAddonByName(name);
 		return a != null && a->IsVisible ? a : null;
 	}
-	private static void Fire(AtkUnitBase* a, int v, bool close)
+	private static void Click(AtkUnitBase* a, int v, bool close)
 	{
 		var val = stackalloc AtkValue[1];
 		val[0].Type = FFXIVClientStructs.FFXIV.Component.GUI.ValueType.Int;
@@ -328,13 +328,13 @@ public sealed unsafe class Plugin : IDalamudPlugin
 			case "gil":    // press "Trade" (if allowed), then wait for both to confirm
 				if (st == 4 || st == 5 || st == 6) { j.Step = "confirm"; j.At = DateTime.UtcNow; break; }
 				if (st <= 1) { Done(); break; }
-				if (secs > 0.8 && _cfg.PressTrade && j.Pressed == DateTime.MinValue) { var t = Addon("Trade"); if (t != null) { Fire(t, 0, false); j.Pressed = DateTime.UtcNow; } }
+				if (secs > 0.8 && _cfg.PressTrade && j.Pressed == DateTime.MinValue) { var t = Addon("Trade"); if (t != null) { Click(t, 0, false); j.Pressed = DateTime.UtcNow; } }
 				if (secs > 4 && !j.AskedPress) { j.AskedPress = true; _status = "Press \"Trade\" in the trade window."; }
 				if (secs > 90) { Fail("The trade took too long."); }
 				break;
 			case "confirm":   // the final question "Trade?" – yes
 				if (st <= 1) { Done(); break; }
-				if (_cfg.PressTrade && st == 5) { var y = Addon("SelectYesno"); if (y != null && (DateTime.UtcNow - j.Pressed).TotalSeconds > 0.8) { Fire(y, 0, true); j.Pressed = DateTime.UtcNow; } }
+				if (_cfg.PressTrade && st == 5) { var y = Addon("SelectYesno"); if (y != null && (DateTime.UtcNow - j.Pressed).TotalSeconds > 0.8) { Click(y, 0, true); j.Pressed = DateTime.UtcNow; } }
 				if (secs > 90) { Fail("The trade took too long."); }
 				break;
 		}

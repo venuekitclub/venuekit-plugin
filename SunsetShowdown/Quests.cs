@@ -82,6 +82,8 @@ public sealed partial class Plugin
 		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Stardust: you get it for duplicate Venuekit cards – trade it for a card you are missing.");
 		ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Math.Max(300, ImGui.GetContentRegionAvail().X - 10));
 		ImGui.TextColored(Muted, "Play against other players and earn the official Venuekit cards. Matches against the computer don't count.");
+		ImGui.TextColored(Muted, "(?) How matches count");
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("- Only matches against other players count, never against the computer.\n- At most 3 matches against the same opponent count per week.\n- If you give up, the match does not count for you.\n- If someone gives up before round 3, it counts for nobody.\n- New quests every Monday at 00:00 UTC.");
 		if (!q.Ready)
 		{
 			ImGui.TextColored(new Vector4(1f, 0.75f, 0.3f, 1f), $"Coming soon – the rewards start when there are {q.Min} Venuekit cards ({q.Have} so far). Your progress already counts!");

@@ -279,7 +279,7 @@ internal static class CardArt
 			{
 				float ds = w * 0.066f, y = artBot + pad * 0.7f;
 				int maxL = Math.Max(1, (int)((b.Y - footH - pad * 0.5f - y) / (ds * 1.2f)));
-				foreach (string line in Wrap(c.Desc, ds, w - pad * 2.4f, maxL)) { Text(dl, new Vector2(a.X + pad * 1.2f, y), ds, fg2, line); y += ds * 1.2f; }
+				foreach (string line in Wrap(PlainDesc(c.Desc), ds, w - pad * 2.4f, maxL)) { Text(dl, new Vector2(a.X + pad * 1.2f, y), ds, fg2, line); y += ds * 1.2f; }
 			}
 		}
 		// foot: venue · rarity #n/total
@@ -346,6 +346,9 @@ internal static class CardArt
 
 	// the Sunset Showdown view of a player card (gs/CardRender.html vkSdCardHtml): picture fills the card,
 	// element + archetype top left, ATK | HP top right, big name + title, skill box, venue + rarity in the footer
+	// card text: [word](https://link) shows just the word (links are clickable on the website)
+	private static string PlainDesc(string t) => System.Text.RegularExpressions.Regex.Replace(t ?? "", @"\[([^\]\[]{1,40})\]\((https://[^\s()<>\"]{3,200})\)", "$1");
+
 	// a card that only has a position for the old layout: the same visible part of the picture in the Showdown picture box
 	// (boxes in card widths: old layout x .05 y .178 w .9 h .7 · Showdown x 0 y 0 w 1 h .924)
 	private static CardPos ConvPos(Textures tex, Card c)
@@ -478,7 +481,7 @@ internal static class CardArt
 		if (uni && o.Desc && c.Desc != "" && (!fa || o.Hover) && w >= 140)
 		{
 			float ts = w * 0.036f, mx = w * 0.045f, inner = w - mx * 2 - w * 0.07f;
-			var lines = Wrap(c.Desc, ts, inner, 4);
+			var lines = Wrap(PlainDesc(c.Desc), ts, inner, 4);
 			float bh = w * 0.04f + lines.Count * ts * 1.3f;
 			Vector2 s0 = new(a.X + mx, yb - bh), s1 = new(b.X - mx, yb);
 			dl.AddRectFilled(s0, s1, U(new Vector4(0.024f, 0.035f, 0.063f, 0.82f)), w * 0.035f);

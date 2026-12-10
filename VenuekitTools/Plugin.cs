@@ -260,10 +260,13 @@ public sealed class Plugin : IDalamudPlugin
 	private static unsafe long Gil() { var im = InventoryManager.Instance(); return im == null ? 0 : im->GetInventoryItemCount(1); }
 	private static unsafe int TradeState() { var im = InventoryManager.Instance(); return im == null ? 0 : (int)im->TradeLocalState; }
 
+	// names as typed on the website may have extra spaces ("Nessanie  Silmarien") – compare without them
+	private static string Norm(string s) => System.Text.RegularExpressions.Regex.Replace(s ?? "", @"\s+", " ").Trim();
+
 	private IPlayerCharacter? Find(PayLine l)
 	{
 		foreach (var o in Services.ObjectTable)
-			if (o is IPlayerCharacter pc && pc.Name.TextValue.Equals(l.Ign, StringComparison.OrdinalIgnoreCase)
+			if (o is IPlayerCharacter pc && Norm(pc.Name.TextValue).Equals(Norm(l.Ign), StringComparison.OrdinalIgnoreCase)
 				&& (pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "").Equals(l.World, StringComparison.OrdinalIgnoreCase)) return pc;
 		return null;
 	}
@@ -367,7 +370,7 @@ public sealed class Plugin : IDalamudPlugin
 		{
 			string text = info.Tools.TellText.Replace("{amount}", total.ToString("N0")).Replace("{name}", j.Line.Ign.Split(' ')[0]).Replace("{venue}", info.Venue);
 			text = Regex.Replace(text, @"[\r\n]+", " ");
-			Queue(new[] { ($"/tell {j.Line.Ign}@{j.Line.World} {text}", 1.5) });
+			Queue(new[] { ($"/tell {Norm(j.Line.Ign)}@{j.Line.World} {text}", 1.5) });
 		}
 	}
 

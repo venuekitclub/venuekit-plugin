@@ -435,13 +435,13 @@ internal static class CardArt
 		{
 			if (c.V != null && o.Desc)
 			{
-				float bs = w * 0.24f, ns2 = w * 0.07f;
-				Vector2 p0 = new(b.X - pad - bs, a.Y + pad), p1 = p0 + new Vector2(bs, bs), m = (p0 + p1) / 2;
+				float vb = w * 0.24f, ns2 = w * 0.07f;
+				Vector2 p0 = new(b.X - pad - vb, a.Y + pad), p1 = p0 + new Vector2(vb, vb), m = (p0 + p1) / 2;
 				dl.AddRectFilled(p0, p1, U(new Vector4(0.024f, 0.035f, 0.063f, 0.78f)), w * 0.035f);
 				dl.AddRect(p0, p1, U(new Vector4(1, 1, 1, 0.25f)), w * 0.035f, ImDrawFlags.None, 1);
 				string N(int i) => c.V[i] >= 10 ? "A" : c.V[i].ToString();
 				var spots = new[] { new Vector2(0, -0.3f), new Vector2(0.3f, 0), new Vector2(0, 0.3f), new Vector2(-0.3f, 0) };
-				for (int i = 0; i < 4; i++) { string t = N(i); Text(dl, m + spots[i] * bs - new Vector2(TextW(t, ns2) / 2, ns2 / 2), ns2, white, t, true); }
+				for (int i = 0; i < 4; i++) { string t = N(i); Text(dl, m + spots[i] * vb - new Vector2(TextW(t, ns2) / 2, ns2 / 2), ns2, white, t, true); }
 			}
 		}
 		else

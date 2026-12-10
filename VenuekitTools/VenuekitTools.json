@@ -11,5 +11,5 @@
         "staff",
         "payroll"
     ],
-    "Changelog": "0.1.1\n- Finds people even when their character name on venuekit.club has extra spaces.\n\n0.1.0\n- First version: pay with one click, automatic shouts."
+    "Changelog": "0.1.2\n- The pay list refreshes every minute while the Pay tab is open.\n- Mouse-over a grey Pay button tells why: nobody with that name around, or the home world does not match.\n\n0.1.1\n- Finds people even when their character name on venuekit.club has extra spaces.\n\n0.1.0\n- First version: pay with one click, automatic shouts."
 }

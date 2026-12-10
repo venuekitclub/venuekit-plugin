@@ -52,6 +52,7 @@ public sealed class Plugin : IDalamudPlugin
 	private sealed class PayWeek { public string Week = "", Label = "", Prev = "", Next = "", Currency = "Gil"; public List<PayLine> Lines = new(); }
 	private PayWeek? _pay;
 	private string _payFor = "", _payWeek = "";
+	private DateTime _payAt = DateTime.MinValue;
 
 	public Plugin(IDalamudPluginInterface pi)
 	{
@@ -271,6 +272,18 @@ public sealed class Plugin : IDalamudPlugin
 		return null;
 	}
 
+	// why "Pay" can not be clicked: nobody with that name around, or the home world does not match
+	private string Why(PayLine l)
+	{
+		foreach (var o in Services.ObjectTable)
+			if (o is IPlayerCharacter pc && Norm(pc.Name.TextValue).Equals(Norm(l.Ign), StringComparison.OrdinalIgnoreCase))
+			{
+				string w = pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "?";
+				return $"{pc.Name.TextValue} is here, but from {w} – venuekit.club says {l.World}. Fix the home world on the website, then Refresh.";
+			}
+		return $"Not near you – looking for {Norm(l.Ign)} @ {l.World}. Check the spelling on venuekit.club if they stand next to you.";
+	}
+
 	private void StartPay(LinkInfo link, PayLine line, string week)
 	{
 		if (_trade != null) return;
@@ -376,6 +389,7 @@ public sealed class Plugin : IDalamudPlugin
 
 	private void LoadPay(LinkInfo l, string week) => Run(async () =>
 	{
+		_payAt = DateTime.UtcNow;
 		var r = await _api.Call("plugStaffPay", l.Slug, l.Key, week);
 		var p = new PayWeek { Week = S(r, "week"), Label = S(r, "label"), Prev = S(r, "prev"), Next = S(r, "next"), Currency = S(r, "currency") };
 		if (r.TryGetProperty("lines", out var ls) && ls.ValueKind == JsonValueKind.Array)
@@ -432,6 +446,8 @@ public sealed class Plugin : IDalamudPlugin
 	{
 		if (_pay == null || _payFor != l.Slug) { if (!_busy) LoadPay(l, ""); ImGui.TextColored(Muted, "Loading…"); return; }
 		var p = _pay;
+		// fresh names / worlds from venuekit.club every minute while this tab is open
+		if (!_busy && _trade == null && DateTime.UtcNow - _payAt > TimeSpan.FromSeconds(60)) LoadPay(l, _payWeek);
 		if (p.Prev != "" && ImGui.SmallButton("<##prev") && !_busy) LoadPay(l, p.Prev);
 		ImGui.SameLine(); ImGui.TextUnformatted(p.Label != "" ? p.Label : p.Week); ImGui.SameLine();
 		if (p.Next != "" && ImGui.SmallButton(">##next") && !_busy) LoadPay(l, p.Next);
@@ -468,7 +484,7 @@ public sealed class Plugin : IDalamudPlugin
 			if (!ok || busy || !near) ImGui.BeginDisabled();
 			if (ImGui.SmallButton((_trade != null && _trade.Line == x ? "…" : "Pay") + "##" + x.Person + x.Area)) StartPay(l, x, p.Week);
 			if (!ok || busy || !near) ImGui.EndDisabled();
-			if (ok && !near && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip("Not near you.");
+			if (ok && !near && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.SetTooltip(Why(x));
 		}
 		ImGui.EndTable();
 	}

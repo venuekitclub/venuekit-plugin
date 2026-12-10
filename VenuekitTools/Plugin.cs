@@ -42,13 +42,13 @@ public sealed class Plugin : IDalamudPlugin
 	private DateTime _nextLink = DateTime.MinValue;
 
 	// ---- what the server says ----
-	private sealed class Tools { public bool Pay, Shouts, Tell; public string TellText = ""; public int ShoutMin = 15; }
+	private sealed class Tools { public bool Pay, Shouts, Tell, Parts; public string TellText = ""; public int ShoutMin = 15; }
 	private sealed class Shout { public string Id = "", Text = ""; public List<long> Due = new(); }
 	private sealed class Info { public Tools Tools = new(); public string Night = "", Venue = ""; public List<Shout> Shouts = new(); }
 	private readonly Dictionary<string, Info> _info = new();
 	private readonly Dictionary<string, DateTime> _infoAt = new();
 
-	private sealed class PayLine { public string Person = "", Name = "", Ign = "", World = "", Area = ""; public long Open; public bool Paid; }
+	private sealed class PayLine { public string Person = "", Name = "", Ign = "", World = "", Area = ""; public long Open; public bool Paid; public List<(string t, long a)> Parts = new(); }
 	private sealed class PayWeek { public string Week = "", Label = "", Prev = "", Next = "", Currency = "Gil"; public List<PayLine> Lines = new(); }
 	private PayWeek? _pay;
 	private string _payFor = "", _payWeek = "";
@@ -138,7 +138,7 @@ public sealed class Plugin : IDalamudPlugin
 				var r = await _api.Call("plugStaffInfo", l.Slug, l.Key, place);
 				var i = new Info { Venue = S(r, "venue") };
 				if (r.TryGetProperty("tools", out var t) && t.ValueKind == JsonValueKind.Object)
-					i.Tools = new Tools { Pay = B(t, "pay"), Shouts = B(t, "shouts"), Tell = B(t, "tell"), TellText = S(t, "tellText"), ShoutMin = (int)Math.Max(15, N(t, "shoutMin")) };
+					i.Tools = new Tools { Pay = B(t, "pay"), Shouts = B(t, "shouts"), Tell = B(t, "tell"), Parts = B(t, "parts"), TellText = S(t, "tellText"), ShoutMin = (int)Math.Max(15, N(t, "shoutMin")) };
 				if (r.TryGetProperty("night", out var n) && n.ValueKind == JsonValueKind.Object) i.Night = S(n, "night");
 				if (r.TryGetProperty("shouts", out var so) && so.ValueKind == JsonValueKind.Array)
 					foreach (var x in so.EnumerateArray())
@@ -383,7 +383,23 @@ public sealed class Plugin : IDalamudPlugin
 		{
 			string text = info.Tools.TellText.Replace("{amount}", total.ToString("N0")).Replace("{name}", j.Line.Ign.Split(' ')[0]).Replace("{venue}", info.Venue);
 			text = Regex.Replace(text, @"[\r\n]+", " ");
-			Queue(new[] { ($"/tell {Norm(j.Line.Ign)}@{j.Line.World} {text}", 1.5) });
+			string to = $"/tell {Norm(j.Line.Ign)}@{j.Line.World} ";
+			var msgs = new List<(string, double)> { (to + text, 1.5) };
+			// what the pay is made of: "You worked for 6 hours: 600,000 Gil; Plus Head Bonus: 300,000 Gil; …" (several tells if it is long)
+			if (info.Tools.Parts && j.Line.Parts.Count > 0)
+			{
+				var bits = j.Line.Parts.Select((q, i) => (i == 0 ? "" : "Plus ") + Regex.Replace(q.t, @"[\r\n]+", " ") + ": " + q.a.ToString("N0") + " Gil").ToList();
+				long sum = j.Line.Parts.Sum(q => q.a);
+				if (sum > total) bits.Add("Minus already paid: " + (sum - total).ToString("N0") + " Gil");
+				string line = "";
+				foreach (var bit in bits)
+				{
+					if (line != "" && System.Text.Encoding.UTF8.GetByteCount(to + line + "; " + bit) > 480) { msgs.Add((to + line, 1.2)); line = ""; }
+					line = line == "" ? bit : line + "; " + bit;
+				}
+				if (line != "") msgs.Add((to + line, 1.2));
+			}
+			Queue(msgs);
 		}
 	}
 
@@ -394,7 +410,11 @@ public sealed class Plugin : IDalamudPlugin
 		var p = new PayWeek { Week = S(r, "week"), Label = S(r, "label"), Prev = S(r, "prev"), Next = S(r, "next"), Currency = S(r, "currency") };
 		if (r.TryGetProperty("lines", out var ls) && ls.ValueKind == JsonValueKind.Array)
 			foreach (var x in ls.EnumerateArray())
-				p.Lines.Add(new PayLine { Person = S(x, "person"), Name = S(x, "name"), Ign = S(x, "ign"), World = S(x, "world"), Area = S(x, "area"), Open = N(x, "open"), Paid = B(x, "paid") });
+			{
+				var pl = new PayLine { Person = S(x, "person"), Name = S(x, "name"), Ign = S(x, "ign"), World = S(x, "world"), Area = S(x, "area"), Open = N(x, "open"), Paid = B(x, "paid") };
+				if (x.TryGetProperty("parts", out var ps) && ps.ValueKind == JsonValueKind.Array) foreach (var q in ps.EnumerateArray()) pl.Parts.Add((S(q, "t"), N(q, "a")));
+				p.Lines.Add(pl);
+			}
 		await Services.Framework.RunOnFrameworkThread(() => { _pay = p; _payFor = l.Slug; _payWeek = p.Week; });
 	});
 

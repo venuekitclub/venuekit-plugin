@@ -11,6 +11,7 @@ internal sealed class QuestItem { public string Id = "", Tier = "", Text = ""; p
 internal sealed class QuestCard { public string Id = "", Name = "", Rar = ""; public bool Owned; }
 internal sealed class QuestData
 {
+	public int OppMax = 5, BdEasy = 5, BdMed = 10, BdHard = 20;
 	public bool Ready; public int Min, Have, PerWeek, Unlocked, Claimed, Claimable, Dust; public long Ends; public string ElWeek = "";
 	public List<QuestItem> Quests = new(); public List<QuestCard> Cards = new(); public Dictionary<string, int> Cost = new();
 	public static QuestData Parse(JsonElement r)
@@ -24,6 +25,8 @@ internal sealed class QuestData
 			foreach (var q in qs.EnumerateArray()) d.Quests.Add(new QuestItem { Id = J.Str(q, "id"), Tier = J.Str(q, "tier"), Text = J.Str(q, "text"), N = J.Int(q, "n"), V = J.Int(q, "v"), Done = J.Bool(q, "done") });
 		if (r.TryGetProperty("cards", out var cs) && cs.ValueKind == JsonValueKind.Array)
 			foreach (var c in cs.EnumerateArray()) d.Cards.Add(new QuestCard { Id = J.Str(c, "id"), Name = J.Str(c, "name"), Rar = J.Str(c, "vkr"), Owned = J.Bool(c, "owned") });
+		d.OppMax = Math.Max(1, J.Int(r, "oppMax"));
+		if (r.TryGetProperty("betaDust", out var bd) && bd.ValueKind == JsonValueKind.Object) { d.BdEasy = J.Int(bd, "easy"); d.BdMed = J.Int(bd, "medium"); d.BdHard = J.Int(bd, "hard"); }
 		if (r.TryGetProperty("cost", out var co) && co.ValueKind == JsonValueKind.Object)
 			foreach (var p in co.EnumerateObject()) if (p.Value.ValueKind == JsonValueKind.Number) d.Cost[p.Name] = p.Value.GetInt32();
 		return d;
@@ -83,10 +86,11 @@ public sealed partial class Plugin
 		ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Math.Max(300, ImGui.GetContentRegionAvail().X - 10));
 		ImGui.TextColored(Muted, "Play against other players and earn the official Venuekit cards. Matches against the computer don't count.");
 		ImGui.TextColored(Muted, "(?) How matches count");
-		if (ImGui.IsItemHovered()) ImGui.SetTooltip("- Only matches against other players count, never against the computer.\n- At most 3 matches against the same opponent count per week.\n- If you give up, the match does not count for you.\n- If someone gives up before round 3, it counts for nobody.\n- New quests every Monday at 00:00 UTC.");
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("- Only matches against other players count, never against the computer.\n" + (q.Ready ? $"- At most {q.OppMax} matches against the same opponent count per week.\n" : $"- Until the start, every match against a player counts. Then: at most {q.OppMax} matches against the same opponent per week.\n") + "- If you give up, the match does not count for you.\n- If someone gives up before round 3, it counts for nobody.\n- New quests every Monday at 00:00 UTC.");
 		if (!q.Ready)
 		{
 			ImGui.TextColored(new Vector4(1f, 0.75f, 0.3f, 1f), $"Coming soon – the rewards start when there are {q.Min} Venuekit cards ({q.Have} so far). Your progress already counts!");
+			ImGui.TextColored(new Vector4(0.8f, 0.65f, 1f, 1f), $"Thank you for testing: until the start, every finished quest gives you Stardust – easy {q.BdEasy}, medium {q.BdMed}, hard {q.BdHard}.");
 			ImGui.TextColored(Muted, "Supporters: design your own card on venuekit.club/cards (album tab \"Your Venuekit card\").");
 		}
 		ImGui.PopTextWrapPos();

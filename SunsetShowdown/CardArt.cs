@@ -347,7 +347,7 @@ internal static class CardArt
 	// the Sunset Showdown view of a player card (gs/CardRender.html vkSdCardHtml): picture fills the card,
 	// element + archetype top left, ATK | HP top right, big name + title, skill box, venue + rarity in the footer
 	// card text: [word](https://link) shows just the word (links are clickable on the website)
-	private static string PlainDesc(string t) => System.Text.RegularExpressions.Regex.Replace(t ?? "", @"\[([^\]\[]{1,40})\]\((https://[^\s()<>\"]{3,200})\)", "$1");
+	private static string PlainDesc(string t) => System.Text.RegularExpressions.Regex.Replace(t ?? "", @"\[([^\]\[]{1,40})\]\((https://[^\s()<>""]{3,200})\)", "$1");
 
 	// a card that only has a position for the old layout: the same visible part of the picture in the Showdown picture box
 	// (boxes in card widths: old layout x .05 y .178 w .9 h .7 · Showdown x 0 y 0 w 1 h .924)

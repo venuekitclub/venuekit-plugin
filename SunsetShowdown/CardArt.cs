@@ -433,7 +433,7 @@ internal static class CardArt
 		// ---- top right: Clash numbers (normal view) or ATK | HP
 		if (uni)
 		{
-			if (c.V != null && o.Desc)
+			if (c.V != null && o.Desc && o.Hover)   // only on mouse-over, so the picture stays free
 			{
 				float vb = w * 0.24f, ns2 = w * 0.07f;
 				Vector2 p0 = new(b.X - pad - vb, a.Y + pad), p1 = p0 + new Vector2(vb, vb), m = (p0 + p1) / 2;

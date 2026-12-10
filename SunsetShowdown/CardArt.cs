@@ -217,6 +217,7 @@ internal static class CardArt
 		public int? Hp;             // current health in a match
 		public bool Hover;
 		public bool Desc = true;
+		public bool Classic;        // the old card layout (else every card has the Showdown layout, like on the website)
 		public double Time;
 	}
 
@@ -228,7 +229,7 @@ internal static class CardArt
 		Vector4 rc = RarityColor(c.Rarity);
 		if (o.Hover) dl.AddRect(a - new Vector2(3, 3), b + new Vector2(3, 3), U(A(rc, 0.45f)), r + 3, ImDrawFlags.None, 3);
 
-		if (!c.Locked && o.Stats && c.Sd != null && c.Sd.Atk > 0 && !c.Effect) { DrawSd(dl, tex, c, v, a, w, o); return; }
+		if (!c.Locked && !o.Classic) { DrawSd(dl, tex, c, v, a, w, o, !(o.Stats && c.Sd != null && c.Sd.Atk > 0 && !c.Effect)); return; }
 		if (c.Locked)
 		{
 			dl.AddRectFilled(a, b, U(new Vector4(0.07f, 0.075f, 0.09f, 1f)), r);
@@ -345,18 +346,40 @@ internal static class CardArt
 
 	// the Sunset Showdown view of a player card (gs/CardRender.html vkSdCardHtml): picture fills the card,
 	// element + archetype top left, ATK | HP top right, big name + title, skill box, venue + rarity in the footer
-	private static void DrawSd(ImDrawListPtr dl, Textures tex, Card c, Venue v, Vector2 a, float w, Opts o)
+	// a card that only has a position for the old layout: the same visible part of the picture in the Showdown picture box
+	// (boxes in card widths: old layout x .05 y .178 w .9 h .7 · Showdown x 0 y 0 w 1 h .924)
+	private static CardPos ConvPos(Textures tex, Card c)
+	{
+		var t = tex.Get(c.Image);
+		if (t == null) return c.Pos;
+		float ar = Math.Max(1, t.Width) / (float)Math.Max(1, t.Height);
+		float nx = 0.05f, ny = 0.178f, nw = 0.9f, nh = 0.7f, sw = 1f, sh = 0.924f;
+		float Cov(float W, float H) => ar > W / H ? H * ar : W;
+		float pz = Math.Clamp(c.Pos.Z, 50, 300) / 100f;
+		float z = Math.Max(1f, pz * Cov(nw, nh) / Cov(sw, sh));
+		float dw = Cov(sw, sh) * z, dh = dw / ar;
+		float cx = nx + nw / 2 + c.Pos.X / 100f * nw, cy = ny + nh / 2 + c.Pos.Y / 100f * nh;
+		float mx = Math.Max(0, (dw - sw) / 2), my = Math.Max(0, (dh - sh) / 2);
+		float ox = Math.Clamp(cx - sw / 2, -mx, mx), oy = Math.Clamp(cy - sh / 2, -my, my);
+		return new CardPos { X = ox / sw * 100f, Y = oy / sh * 100f, Z = z * 100f };
+	}
+
+	// uni = the normal view of every card: same layout, Clash numbers instead of ATK / HP, the short text instead of the skill
+	private static void DrawSd(ImDrawListPtr dl, Textures tex, Card c, Venue v, Vector2 a, float w, Opts o, bool uni = false)
 	{
 		float h = w * Ratio, r = w * 0.06f;
 		Vector2 b = a + new Vector2(w, h);
-		var sd = c.Sd!;
+		var sd = c.Sd ?? new SdStats();
+		bool hasEl = c.Sd != null && c.Sd.El != "";
 		var (elName, ec) = Elements.TryGetValue(sd.El, out var e) ? e : Elements["anomaly"];
 		Vector4 rc = RarityColor(c.Rarity), white = new(1, 1, 1, 1), bgc = new(0.024f, 0.031f, 0.047f, 1f);
+		if (uni && !hasEl) ec = rc;
 		bool fa = c.Full;
 		if (o.Hover) dl.AddRect(a - new Vector2(3, 3), b + new Vector2(3, 3), U(A(ec, 0.5f)), r + 3, ImDrawFlags.None, 3);
 		dl.AddRectFilled(a, b, U(ThemeBg(c.Theme, v) * new Vector4(0.6f, 0.6f, 0.6f, 1f) + new Vector4(0, 0, 0, 0.4f)), r);
 		dl.PushClipRect(a, b, true);
 		var pos = c.SdPos ?? c.Pos;
+		if (uni && !fa && !c.Win && c.SdPos == null) pos = ConvPos(tex, c);
 		if (fa)
 		{
 			Art(dl, tex, c, pos, a, b, r, ImDrawFlags.RoundCornersAll, a, b, w, o);
@@ -373,7 +396,19 @@ internal static class CardArt
 			Fade(dl, a, b, 0.66f * 0.62f, 0.66f, A(under, 0f), under);
 		}
 		float pad = w * 0.035f;
-		// ---- top left: element orb + name + archetype
+		// ---- top left: element orb + name + archetype (normal view: only the orb)
+		if (uni)
+		{
+			if (hasEl)
+			{
+				float orb = w * 0.11f; Vector2 oc = a + new Vector2(pad + orb / 2 + w * 0.01f, pad + orb / 2 + w * 0.01f);
+				dl.AddCircleFilled(oc, orb / 2 + w * 0.02f, U(A(ec, 0.18f)));
+				dl.AddCircleFilled(oc, orb / 2, U(Mix(new Vector4(0.043f, 0.059f, 0.09f, 1f), ec, 0.4f)));
+				dl.AddCircle(oc, orb / 2, U(ec), 0, Math.Max(1f, w * 0.008f));
+				dl.AddCircleFilled(oc, orb * 0.16f, U(ec));
+			}
+		}
+		else
 		{
 			float orb = w * 0.11f, es = w * 0.042f, ars = w * 0.036f;
 			string en = elName.ToUpperInvariant(), an = Archetypes.TryGetValue(sd.Arch, out var arn) ? arn : "";
@@ -395,7 +430,21 @@ internal static class CardArt
 			}
 			else Text(dl, new Vector2(tx, oc.Y - es / 2), es, white, Fit(en, es, room));
 		}
-		// ---- top right: ATK | HP
+		// ---- top right: Clash numbers (normal view) or ATK | HP
+		if (uni)
+		{
+			if (c.V != null && o.Desc)
+			{
+				float bs = w * 0.24f, ns2 = w * 0.07f;
+				Vector2 p0 = new(b.X - pad - bs, a.Y + pad), p1 = p0 + new Vector2(bs, bs), m = (p0 + p1) / 2;
+				dl.AddRectFilled(p0, p1, U(new Vector4(0.024f, 0.035f, 0.063f, 0.78f)), w * 0.035f);
+				dl.AddRect(p0, p1, U(new Vector4(1, 1, 1, 0.25f)), w * 0.035f, ImDrawFlags.None, 1);
+				string N(int i) => c.V[i] >= 10 ? "A" : c.V[i].ToString();
+				var spots = new[] { new Vector2(0, -0.3f), new Vector2(0.3f, 0), new Vector2(0, 0.3f), new Vector2(-0.3f, 0) };
+				for (int i = 0; i < 4; i++) { string t = N(i); Text(dl, m + spots[i] * bs - new Vector2(TextW(t, ns2) / 2, ns2 / 2), ns2, white, t, true); }
+			}
+		}
+		else
 		{
 			float ls = w * 0.028f, ns = w * 0.064f;
 			string atk = sd.Atk.ToString(), hp = (o.Hp != null ? Math.Max(0, o.Hp.Value) : sd.Hp).ToString();
@@ -424,7 +473,20 @@ internal static class CardArt
 		float yb = b.Y - footH - w * 0.055f;
 		SkillInfo? sk = null;
 		if (o.Skills != null && sd.Sk != "") o.Skills.TryGetValue(sd.Sk, out sk);
-		bool showSk = sk != null && (!fa || o.Hover) && w >= 110;
+		bool showSk = !uni && sk != null && (!fa || o.Hover) && w >= 110;
+		// normal view: the short text in a box like the skill (full art: on mouse-over)
+		if (uni && o.Desc && c.Desc != "" && (!fa || o.Hover) && w >= 140)
+		{
+			float ts = w * 0.036f, mx = w * 0.045f, inner = w - mx * 2 - w * 0.07f;
+			var lines = Wrap(c.Desc, ts, inner, 4);
+			float bh = w * 0.04f + lines.Count * ts * 1.3f;
+			Vector2 s0 = new(a.X + mx, yb - bh), s1 = new(b.X - mx, yb);
+			dl.AddRectFilled(s0, s1, U(new Vector4(0.024f, 0.035f, 0.063f, 0.82f)), w * 0.035f);
+			dl.AddRect(s0, s1, U(A(ec, 0.55f)), w * 0.035f, ImDrawFlags.None, 1);
+			float y = s0.Y + w * 0.02f;
+			foreach (var l in lines) { Text(dl, new Vector2((s0.X + s1.X) / 2 - TextW(l, ts) / 2, y), ts, new Vector4(0.95f, 0.96f, 0.98f, 0.85f), l); y += ts * 1.3f; }
+			yb = s0.Y - w * 0.025f;
+		}
 		if (showSk)
 		{
 			float sn = w * 0.052f, ks = w * 0.032f, ts = w * 0.036f, mx = w * 0.045f, inner = w - mx * 2 - w * 0.07f;

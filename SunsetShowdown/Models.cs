@@ -26,6 +26,7 @@ internal sealed class Card
 	public SdStats? Sd;
 	public bool Effect;              // a Showdown effect card (item / field) – no ATK / HP
 	public string FxKind = "", FxName = "", FxText = "";
+	public int[]? V;                 // Venue Clash numbers (top, right, bottom, left)
 	public string Vkr = "", Vkc1 = "", Vkc2 = "";   // official Venuekit card: rank (spark … dev) + the supporter's colours (VkRank.cs)
 
 	public static Card Parse(JsonElement c)
@@ -49,6 +50,7 @@ internal sealed class Card
 		}
 		x.SdTitle = J.Str(c, "sdTitle");
 		x.Vkr = J.Str(c, "vkr"); x.Vkc1 = J.Str(c, "vkc1"); x.Vkc2 = J.Str(c, "vkc2");
+		if (c.TryGetProperty("v", out var cv) && cv.ValueKind == JsonValueKind.Array && cv.GetArrayLength() == 4) x.V = cv.EnumerateArray().Select(n => n.ValueKind == JsonValueKind.Number ? n.GetInt32() : 0).ToArray();
 		x.Signature = J.Str(c, "signature");
 		x.Image2 = J.Str(c, "image2"); x.Pop = J.Bool(c, "pop");
 		if (c.TryGetProperty("pos2", out var p2) && p2.ValueKind == JsonValueKind.Object) x.Pos2 = new CardPos { X = J.Num(p2, "x"), Y = J.Num(p2, "y"), Z = J.Num(p2, "z", 100) };

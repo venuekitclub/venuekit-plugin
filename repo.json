@@ -99,7 +99,7 @@
     "Author": "Venuekit",
     "Name": "Venuekit Tools",
     "InternalName": "VenuekitTools",
-    "AssemblyVersion": "0.1.1",
+    "AssemblyVersion": "0.1.2",
     "Description": "An optional add-on for the Venuekit plugin – it only works for venues whose owner switched it on (venuekit.club → Plugin → Venuekit Tools).\n\n- Pay with one click: the open pay from Payroll. Click Pay next to a person standing near you: the plugin targets them, opens the trade and enters the gil (more than 1,000,000 gil in several trades). They accept the trade as usual. Afterwards the pay is marked as paid on venuekit.club and, if your venue wants it, a short /tell thanks them.\n- Shouts: the shout plan of your venue is sent by itself – only during opening hours, only while you are at the venue, and never more often than your venue allows.\n\nNeeds the Venuekit plugin, connected with your staff account.\n\nPlease note: automation is against the Square Enix terms of service. You use this plugin at your own risk.\n\nCommand: /vktools",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/venuekitclub/venuekit-plugin",
@@ -116,12 +116,12 @@
     "LoadPriority": 0,
     "IconUrl": "https://raw.githubusercontent.com/venuekitclub/venuekit-plugin/main/VenuekitTools/images/icon.png",
     "Punchline": "Optional automation for venues on venuekit.club: pay your staff with one click and send the shout plan by itself.",
-    "Changelog": "0.1.1\n- Finds people even when their character name on venuekit.club has extra spaces.\n\n0.1.0\n- First version: pay with one click, automatic shouts.",
+    "Changelog": "0.1.2\n- The pay list refreshes every minute while the Pay tab is open.\n- Mouse-over a grey Pay button tells why: nobody with that name around, or the home world does not match.\n\n0.1.1\n- Finds people even when their character name on venuekit.club has extra spaces.\n\n0.1.0\n- First version: pay with one click, automatic shouts.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/venuekitclub/venuekit-plugin/releases/download/vt-v0.1.1/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/venuekitclub/venuekit-plugin/releases/download/vt-v0.1.1/latest.zip",
-    "DownloadLinkTesting": "https://github.com/venuekitclub/venuekit-plugin/releases/download/vt-v0.1.1/latest.zip",
+    "DownloadLinkInstall": "https://github.com/venuekitclub/venuekit-plugin/releases/download/vt-v0.1.2/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/venuekitclub/venuekit-plugin/releases/download/vt-v0.1.2/latest.zip",
+    "DownloadLinkTesting": "https://github.com/venuekitclub/venuekit-plugin/releases/download/vt-v0.1.2/latest.zip",
     "IsTestingExclusive": false,
-    "LastUpdate": 1796926646
+    "LastUpdate": 1796926866
   }
 ]

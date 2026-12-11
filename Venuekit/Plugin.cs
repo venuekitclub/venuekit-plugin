@@ -188,7 +188,15 @@ public sealed partial class Plugin : IDalamudPlugin
 		: _cfg.Links.FirstOrDefault(l => { var x = L(l); return x.info != null && x.info.here && x.infoPlace == _place; });
 	// door helper also works outside, in the housing ward of a saved venue (only players close to you)
 	private Link? DoorLink => Active ?? (_ward == "" || _placeTerr != (ushort)Services.ClientState.TerritoryType ? null
-		: _cfg.Links.FirstOrDefault(l => L(l).info?.places.Any(p => p.key.StartsWith(_ward + "-")) == true));
+		: _cfg.Links.FirstOrDefault(l => L(l).info?.places.Any(p => SameWard(p.key, _ward)) == true));
+	// a saved place "w67-t1375-20-38-0-0" belongs to the ward "w67-mist-20": some house interiors have no district name of their own
+	// ("t" + territory) – then world + ward number decide
+	private static bool SameWard(string key, string ward)
+	{
+		if (key.StartsWith(ward + "-")) return true;
+		string[] k = key.Split('-'), w = ward.Split('-');
+		return k.Length >= 3 && w.Length >= 3 && k[0] == w[0] && k[2] == w[2] && k[1].StartsWith("t");
+	}
 
 	// ====================== PLACE ======================
 	private static readonly Dictionary<ushort, string> District = new();

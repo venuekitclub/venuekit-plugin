@@ -1398,8 +1398,14 @@ public sealed partial class Plugin : IDalamudPlugin
 			if (inv == null) return;
 			if (open && !_tradeOpen)
 			{
-				_tradeGil = Gil(inv);
-				_tradePartner = Services.TargetManager.Target is IPlayerCharacter pc ? pc.Name.TextValue : "";
+				string who = Services.TargetManager.Target is IPlayerCharacter pc ? pc.Name.TextValue : "";
+				if (_tradeCheckAt > 0)
+				{
+					// the next trade opens before the gil of the last one was counted (fast trades, e.g. 3 × 1,000,000):
+					// keep the gil from before the FIRST trade – the check after the last trade counts them all together
+					if (who != _tradePartner) _tradePartner = "";
+				}
+				else { _tradeGil = Gil(inv); _tradePartner = who; }
 				_tradeCheckAt = 0;
 			}
 			if (!open && _tradeOpen) _tradeCheckAt = Environment.TickCount64 + 2500;   // gil arrives a moment after the window closes

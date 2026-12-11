@@ -94,7 +94,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		public Buyout? buyout;
 		public HashSet<string>? tabs;     // null = every tab (older server)
 		public string logo = "";
-		public bool canPay, canAcc;
+		public bool canPay, canAcc, canBooster;
 		public MyPay? myPay;     // this week, when the venue lets staff keep their takings
 		public bool countGil = true;   // false: gil you receive is not counted (Plugin settings on venuekit.club)
 	}
@@ -125,6 +125,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		Services.PluginInterface.UiBuilder.OpenConfigUi += Toggle;
 		Services.Framework.Update += OnUpdate;
 		Services.Chat.ChatMessage += OnChat;
+		Services.ContextMenu.OnMenuOpened += OnMenu;   // 🎁 right-click a guest → give a booster pack (Booster.cs)
 		// bridge for the optional Venuekit Tools plugin: which venues are connected and where you are (this plugin itself never automates anything)
 		_ipcLink = Services.PluginInterface.GetIpcProvider<string>("Venuekit.Tools.Link");
 		_ipcLink.RegisterFunc(IpcLink);
@@ -150,6 +151,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	public void Dispose()
 	{
 		Services.Chat.ChatMessage -= OnChat;
+		Services.ContextMenu.OnMenuOpened -= OnMenu;
 		try { _ipcLink.UnregisterFunc(); } catch { }
 		Services.Framework.Update -= OnUpdate;
 		Services.PluginInterface.UiBuilder.Draw -= Draw;
@@ -595,6 +597,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		i.buyout = ParseBuyout(r);
 		i.logo = Str(r, "logo");
 		i.canPay = Bool(r, "canPay");
+		i.canBooster = Bool(r, "canBooster");
 		i.canAcc = Bool(r, "canAcc");
 		if (r.TryGetProperty("tools", out var tl) && tl.ValueKind == JsonValueKind.Object) i.toolsShouts = Bool(tl, "shouts");
 		if (r.TryGetProperty("countGil", out var cg) && cg.ValueKind == JsonValueKind.False) i.countGil = false;
@@ -719,6 +722,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	private void Draw()
 	{
 		DrawShoutPopup();
+		DrawBooster();
 		DrawBuyoutTimer();
 		DrawGlow();
 		_glow.Clear();          // the Bar tab fills it again while a drink is open

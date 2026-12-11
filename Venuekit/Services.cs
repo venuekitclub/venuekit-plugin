@@ -16,4 +16,5 @@ internal sealed class Services
 	[PluginService] public static ITargetManager TargetManager { get; private set; } = null!;
 	[PluginService] public static IDataManager Data { get; private set; } = null!;
 	[PluginService] public static ITextureProvider TextureProvider { get; private set; } = null!;
+	[PluginService] public static Dalamud.Plugin.Services.IContextMenu ContextMenu { get; private set; } = null!;
 }

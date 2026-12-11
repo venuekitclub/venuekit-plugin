@@ -1317,12 +1317,27 @@ public sealed partial class Plugin : IDalamudPlugin
 	private static string IncomeCat(Info i) =>
 		i.incomeCat != "" && i.income.Contains(i.incomeCat) ? i.incomeCat : i.income.FirstOrDefault(c => c.Equals("Bar", StringComparison.OrdinalIgnoreCase)) ?? i.income.FirstOrDefault() ?? "";
 	private string TipCat(Info i) => i.income.FirstOrDefault(c => c.Equals("Tips", StringComparison.OrdinalIgnoreCase) || c.Equals("Tip", StringComparison.OrdinalIgnoreCase)) ?? "";
+	private int _addGil;
 	private void DrawIncome(Link l, Info i)
 	{
 		string tipCat = TipCat(i);
 		string[] cats = i.income.Concat(new[] { "Ignore" }).ToArray();
 		Wrapped(Muted, $"Every trade in which you receive gil at the venue shows up here and counts as {IncomeCat(i)} – change single trades below if needed. Only the totals per category go to Venuekit (accounting), no names.");
 		if (!i.countGil) { ImGui.TextColored(Muted, "Gil you receive is not counted at this venue (your area is not ticked under \"Gil received\" on venuekit.club → Plugin)."); return; }
+		// a trade the plugin missed: add it by hand
+		if (i.night != null)
+		{
+			ImGui.SetNextItemWidth(120);
+			ImGui.InputInt("##addgil", ref _addGil, 0);
+			ImGui.SameLine();
+			if (ImGui.Button("Add missed gil") && _addGil > 0)
+			{
+				if (l.IncomeNight != i.night.night) { l.IncomeNight = i.night.night; l.Income.Clear(); l.IncomeSent = ""; }
+				l.Income.Add(new IncomeEntry { At = Now, Amount = _addGil, Partner = "(added by hand)", Cat = IncomeCat(i) });
+				Save(); _addGil = 0;
+			}
+			if (ImGui.IsItemHovered()) ImGui.SetTooltip("A trade that did not show up here? Enter the gil and add it – it counts like a trade.");
+		}
 		if (l.IncomeNight != (i.night?.night ?? "") || l.Income.Count == 0) { ImGui.TextColored(Muted, "No gil received tonight yet."); return; }
 		int n = 0;
 		foreach (var e in l.Income.ToList())
@@ -1398,7 +1413,9 @@ public sealed partial class Plugin : IDalamudPlugin
 			if (inv == null) return;
 			if (open && !_tradeOpen)
 			{
-				string who = Services.TargetManager.Target is IPlayerCharacter pc ? pc.Name.TextValue : "";
+				// the trade partner = your target, but only if it stands right next to you (the trade may come from someone you did not target)
+				var me = Services.ObjectTable.LocalPlayer;
+				string who = Services.TargetManager.Target is IPlayerCharacter pc && me != null && Vector3.Distance(pc.Position, me.Position) <= 5f ? pc.Name.TextValue : "";
 				if (_tradeCheckAt > 0)
 				{
 					// the next trade opens before the gil of the last one was counted (fast trades, e.g. 3 × 1,000,000):

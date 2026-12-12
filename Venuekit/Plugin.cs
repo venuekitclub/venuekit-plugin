@@ -1400,7 +1400,48 @@ public sealed partial class Plugin : IDalamudPlugin
 	// trade window watch (every frame, cheap): gil when it opened → gil a moment after it closed
 	private bool _tradeOpen;
 	private long _tradeGil, _tradeCheckAt;
-	private string _tradePartner = "";
+	private string _tradePartner = "", _curWho = "";
+	private int _curScan;
+
+	// the name of the trade partner, read from the trade window itself: every text in the window is compared with the players
+	// standing next to you – works in every client language and no matter whom you have targeted. Stays on this PC (never sent).
+	private unsafe string TradeName(AtkUnitBase* unit)
+	{
+		try
+		{
+			var me = Services.ObjectTable.LocalPlayer;
+			if (me == null) return "";
+			var near = new HashSet<string>();
+			foreach (var o in Services.ObjectTable)
+				if (o is IPlayerCharacter pc && pc.Address != me.Address && Vector3.Distance(pc.Position, me.Position) <= 8f) near.Add(Norm(pc.Name.TextValue));
+			if (near.Count == 0) return "";
+			return FindName(&unit->UldManager, near, 0);
+		}
+		catch { return ""; }
+	}
+	private static unsafe string FindName(AtkUldManager* m, HashSet<string> near, int depth)
+	{
+		if (m == null || m->NodeList == null || depth > 3) return "";
+		for (int k = 0; k < m->NodeListCount; k++)
+		{
+			var n = m->NodeList[k];
+			if (n == null) continue;
+			if (n->Type == NodeType.Text)
+			{
+				string t = Norm(((AtkTextNode*)n)->NodeText.ToString());
+				if (t != "" && near.Contains(t)) return t;
+				if (t.Length < 60) { var hit = near.FirstOrDefault(nm => t.Contains(nm)); if (hit != null) return hit; }   // e.g. "Trade with Name"
+			}
+			else if ((int)n->Type >= 1000)
+			{
+				var c = ((AtkComponentNode*)n)->Component;
+				if (c != null) { string r = FindName(&c->UldManager, near, depth + 1); if (r != "") return r; }
+			}
+		}
+		return "";
+	}
+	private static string Norm(string s) => System.Text.RegularExpressions.Regex.Replace(s ?? "", @"\s+", " ").Trim();
+
 	private unsafe void WatchTrade()
 	{
 		try
@@ -1411,23 +1452,28 @@ public sealed partial class Plugin : IDalamudPlugin
 			bool open = unit != null && unit->IsVisible;
 			var inv = InventoryManager.Instance();
 			if (inv == null) return;
-			if (open && !_tradeOpen)
+			if (open && !_tradeOpen) { _curWho = ""; _curScan = 0; }
+			if (open && _curWho == "" && _curScan++ % 10 == 0) _curWho = TradeName(unit);   // the name shows a few frames after the window opens
+			if (!open && _tradeOpen)
 			{
-				// the trade partner = your target, but only if it stands right next to you (the trade may come from someone you did not target)
-				var me = Services.ObjectTable.LocalPlayer;
-				string who = Services.TargetManager.Target is IPlayerCharacter pc && me != null && Vector3.Distance(pc.Position, me.Position) <= 5f ? pc.Name.TextValue : "";
+				if (_curWho == "")
+				{
+					// window name not found: fall back to your target, but only if it stands right next to you
+					var me = Services.ObjectTable.LocalPlayer;
+					if (Services.TargetManager.Target is IPlayerCharacter pc && me != null && Vector3.Distance(pc.Position, me.Position) <= 5f) _curWho = Norm(pc.Name.TextValue);
+				}
 				if (_tradeCheckAt > 0)
 				{
-					// the next trade opens before the gil of the last one was counted (fast trades, e.g. 3 × 1,000,000):
+					// the next trade opened before the gil of the last one was counted (fast trades, e.g. 3 × 1,000,000):
 					// keep the gil from before the FIRST trade – the check after the last trade counts them all together
-					if (who != _tradePartner) _tradePartner = "";
+					if (_curWho != _tradePartner) _tradePartner = "";
 				}
-				else { _tradeGil = Gil(inv); _tradePartner = who; }
-				_tradeCheckAt = 0;
+				else _tradePartner = _curWho;
+				_tradeCheckAt = Environment.TickCount64 + 2500;   // gil arrives a moment after the window closes
 			}
-			if (!open && _tradeOpen) _tradeCheckAt = Environment.TickCount64 + 2500;   // gil arrives a moment after the window closes
+			if (open && !_tradeOpen && _tradeCheckAt == 0) _tradeGil = Gil(inv);
 			_tradeOpen = open;
-			if (_tradeCheckAt > 0 && Environment.TickCount64 >= _tradeCheckAt)
+			if (_tradeCheckAt > 0 && !open && Environment.TickCount64 >= _tradeCheckAt)
 			{
 				_tradeCheckAt = 0;
 				long diff = Gil(inv) - _tradeGil;

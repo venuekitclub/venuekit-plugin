@@ -94,7 +94,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		public Buyout? buyout;
 		public HashSet<string>? tabs;     // null = every tab (older server)
 		public string logo = "";
-		public bool canPay, canAcc, canBooster;
+		public bool canPay, canAcc, canBooster, routeOn;
 		public MyPay? myPay;     // this week, when the venue lets staff keep their takings
 		public bool countGil = true;   // false: gil you receive is not counted (Plugin settings on venuekit.club)
 	}
@@ -172,6 +172,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	{
 		string a = args.Trim().ToLowerInvariant();
 		if (a == "raffle") { _open = true; _tab = 3; return; }
+		if (a == "route") { _open = true; _tab = 8; return; }
 		if (a == "door") { _open = true; _tab = 2; return; }
 		if (a == "bar") { _open = true; _tab = 4; return; }
 		if (a == "pay") { _open = true; _tab = 6; return; }
@@ -261,7 +262,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		DateTime now = DateTime.UtcNow;
 		ushort terr = (ushort)Services.ClientState.TerritoryType;
 		if (terr != _lastTerr) { _lastTerr = terr; _doorPrimed = false; _nextTick = DateTime.MinValue; _nextDoor = now.AddSeconds(2); }   // teleported / walked in: look again soon, whoever is there already is not "new"
-		if (_cfg.Links.Count > 0) { WatchTrade(); DoorScan(); }
+		if (_cfg.Links.Count > 0) { WatchTrade(); DoorScan(); RouteTick(); }
 		if (now < _nextTick && !(_open && now >= _nextInfo)) return;
 		if (!Services.ClientState.IsLoggedIn || Services.ObjectTable.LocalPlayer == null) return;
 		string before = _place;
@@ -606,6 +607,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		i.logo = Str(r, "logo");
 		i.canPay = Bool(r, "canPay");
 		i.canBooster = Bool(r, "canBooster");
+		i.routeOn = Bool(r, "routeOn");
 		i.canAcc = Bool(r, "canAcc");
 		if (r.TryGetProperty("tools", out var tl) && tl.ValueKind == JsonValueKind.Object) i.toolsShouts = Bool(tl, "shouts");
 		if (r.TryGetProperty("countGil", out var cg) && cg.ValueKind == JsonValueKind.False) i.countGil = false;
@@ -753,6 +755,7 @@ public sealed partial class Plugin : IDalamudPlugin
 				if (Can("bar") && Tab("Bar", 4)) { DrawBar(); ImGui.EndTabItem(); }
 				if (Can("door") && Tab("Door", 2)) { DrawDoor(); ImGui.EndTabItem(); }
 				if (Can("raffle") && Tab("Raffle", 3)) { DrawRaffle(); ImGui.EndTabItem(); }
+				if (Can("route") && (Viewed != null && L(Viewed).info?.routeOn == true) && Tab("Route", 8)) { DrawRoute(); ImGui.EndTabItem(); }
 				if (CanPay() && Tab("Pay", 6)) { DrawPay(); ImGui.EndTabItem(); }
 				if (CanAcc() && Tab("Accounting", 7)) { DrawAccounting(); ImGui.EndTabItem(); }
 				ImGui.EndTabBar();

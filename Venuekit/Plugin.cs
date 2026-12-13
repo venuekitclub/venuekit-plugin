@@ -449,7 +449,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	{
 		try
 		{
-			var u = Utf8String.FromString(msg);
+			var u = Utf8String.FromString(ChatCmd.Local(msg));   // German / French / Japanese client: the command of that language
 			UIModule.Instance()->ProcessChatBoxEntry(u);
 			u->Dtor(true);
 		}

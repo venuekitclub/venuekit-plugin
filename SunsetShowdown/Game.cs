@@ -504,7 +504,7 @@ public sealed partial class Plugin
 
 		ImGui.BeginChild("##pickgrid", new Vector2(0, 0));
 		ImGui.Dummy(new Vector2(0, 8));
-		float w = Math.Min(_cfg.CardWidth, 150), gap = 14;
+		float w = _cfg.CardWidth, gap = 14;
 		int cols = Math.Max(1, (int)((ImGui.GetContentRegionAvail().X + gap) / (w + gap)));
 		var dl = ImGui.GetWindowDrawList();
 		var o = new CardArt.Opts { Stats = true, Skills = _album?.Skills, Time = Time, Desc = false };
@@ -611,7 +611,7 @@ public sealed partial class Plugin
 		ImGui.BeginChild("##board", new Vector2(0, 0));
 		float avail = ImGui.GetContentRegionAvail().X, gap = 12;
 		float colW = Math.Max(110, (avail - gap * 2) / 3);
-		float w = Math.Clamp(colW - 16, 90, 150);
+		float w = Math.Clamp(colW - 16, 90, Math.Max(90, _cfg.CardWidth));   // up to "Card size" in the settings – a wider window gives bigger cards (and bigger ATK / HP)
 		var res = g.Lane >= 0 ? g.Cur : g.Last;
 		var dl = ImGui.GetWindowDrawList();
 		float x0 = ImGui.GetCursorPosX();

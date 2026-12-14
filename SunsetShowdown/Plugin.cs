@@ -289,6 +289,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		ImGui.Separator();
 		ImGui.SetNextItemWidth(200);
 		if (ImGui.SliderFloat("Card size", ref _cfg.CardWidth, 90, 200, "%.0f")) Save();
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Album, card picker and matches. In a match the cards also fit the window – make the window wider for bigger cards.");
 		if (_album?.Showdown == true && ImGui.Checkbox("Show Sunset Showdown values on the cards", ref _cfg.ShowStats)) Save();
 		if (_album?.Showdown == true)
 		{

@@ -95,9 +95,17 @@ public sealed partial class Plugin
 					string to = $"/tell {_boostName}@{_boostWorld} ";
 					string what = pack != "" && !pack.Equals("Base pack", StringComparison.OrdinalIgnoreCase) ? $"\"{pack}\" booster pack" : "booster pack";
 					string from = venue != "" ? venue : "us";
-					var msgs = codes.Select((c, i) => codes.Count == 1
-						? to + $"A {what} for you from {from}! Your code: {c} – open it at venuekit.club/cards"
-						: to + $"{what[0].ToString().ToUpper() + what[1..]} {i + 1}/{codes.Count} for you from {from}! Code: {c} – open it at venuekit.club/cards").ToList();
+					var msgs = new List<string>();
+					if (codes.Count == 1) msgs.Add(to + $"A {what} for you from {from}! Your code: {codes[0]} – open it at venuekit.club/cards");
+					else
+					{
+						// one message with the pack, then the codes – 5 per message, "1/2", "2/2" … if there are more than 5
+						string name = pack != "" && !pack.Equals("Base pack", StringComparison.OrdinalIgnoreCase) ? $"\"{pack}\"" : "Booster pack";
+						msgs.Add(to + $"{name} ×{codes.Count} for you from {from} – open them at https://venuekit.club/cards – here are your codes:");
+						int parts = (codes.Count + 4) / 5;
+						for (int i = 0; i < parts; i++)
+							msgs.Add(to + (parts > 1 ? $"({i + 1}/{parts}) " : "") + string.Join(" / ", codes.Skip(i * 5).Take(5)));
+					}
 					string who = _boostName;
 					_boostMsg = codes.Count == 1 ? "Sent to " + who + "." : $"Sending {codes.Count} codes to {who} …";
 					Task.Run(async () =>

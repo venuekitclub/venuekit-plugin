@@ -70,9 +70,9 @@ internal static class VkRank
 				return CardArt.Mix(H("#5a1a0c"), hot, 0.45f + 0.55f * Math.Clamp(y * 1.2f, 0, 1) * (0.6f + 0.4f * s));
 			}
 			case "nova":
-			{   // conic, spinning: own colour 1 → own colour 2 → sunset orange
+			{   // conic, spinning: own colour 1 → own colour 2 → sunset orange (with own colours: a mix of both instead – the orange looked red next to e.g. green)
 				float q = ((u - T / 7f) % 1f + 1f) % 1f * 3f;
-				Vector4 x = C1(c), y = C2(c), z = H("#ff8a4d");
+				Vector4 x = C1(c), y = C2(c), z = CardArt.Hex(c.Vkc1) != null ? CardArt.Mix(x, y, 0.5f) : H("#ff8a4d");
 				return q < 1 ? CardArt.Mix(x, y, q) : q < 2 ? CardArt.Mix(y, z, q - 1) : CardArt.Mix(z, x, q - 2);
 			}
 			case "special": return CardArt.HueColor(u - T / 5f);

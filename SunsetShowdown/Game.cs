@@ -229,6 +229,14 @@ public sealed partial class Plugin
 
 	// ====================== CHALLENGE POP-UP ======================
 	// someone challenged you: a small window, also when the album is closed – accept (opens the card picker), decline or later
+	// available width as if the scrollbar were always there – so showing / hiding the scrollbar never changes the layout
+	private static float StableW()
+	{
+		float w = ImGui.GetContentRegionAvail().X;
+		if (ImGui.GetScrollMaxY() <= 0) w -= ImGui.GetStyle().ScrollbarSize;
+		return Math.Max(50, w);
+	}
+
 	private void DrawInvites()
 	{
 		if (_invites.Count == 0 || !Connected) return;
@@ -505,7 +513,7 @@ public sealed partial class Plugin
 		ImGui.BeginChild("##pickgrid", new Vector2(0, 0));
 		ImGui.Dummy(new Vector2(0, 8));
 		float w = _cfg.CardWidth, gap = 14;
-		int cols = Math.Max(1, (int)((ImGui.GetContentRegionAvail().X + gap) / (w + gap)));
+		int cols = Math.Max(1, (int)((StableW() + gap) / (w + gap)));
 		var dl = ImGui.GetWindowDrawList();
 		var o = new CardArt.Opts { Stats = true, Skills = _album?.Skills, Time = Time, Desc = false };
 		ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(gap, gap + 4));
@@ -609,7 +617,9 @@ public sealed partial class Plugin
 		}
 
 		ImGui.BeginChild("##board", new Vector2(0, 0));
-		float avail = ImGui.GetContentRegionAvail().X, gap = 12;
+		// the width without a scrollbar would change the card size, the cards the height, the height the scrollbar …
+		// – that made the board flicker (e.g. when a switch is shown). Always leave room for the scrollbar.
+		float avail = StableW(), gap = 12;
 		float colW = Math.Max(110, (avail - gap * 2) / 3);
 		float w = Math.Clamp(colW - 16, 90, Math.Max(90, _cfg.CardWidth));   // up to "Card size" in the settings – a wider window gives bigger cards (and bigger ATK / HP)
 		var res = g.Lane >= 0 ? g.Cur : g.Last;

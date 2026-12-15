@@ -44,7 +44,7 @@ public sealed partial class Plugin
 		catch (Exception e) { Services.Log.Info("menu: " + e.Message); }
 	}
 
-	private void BoosterGet(Action<string, string> then)
+	private void BoosterGet(Action<string, string, string> then)
 	{
 		var l = BoostLinks().FirstOrDefault(x => x.Slug == _boostSlug) ?? BoostLinks().FirstOrDefault();
 		if (l == null) { _boostMsg = "Your venue has not allowed you to give booster packs."; return; }
@@ -52,8 +52,8 @@ public sealed partial class Plugin
 		{
 			JsonElement r = await _api.Call("plugStaffBooster", l.Slug, l.Key);
 			string code = r.TryGetProperty("code", out var c) ? c.GetString() ?? "" : "", url = r.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
-			string venue = r.TryGetProperty("venue", out var v) ? v.GetString() ?? "" : "";
-			await Services.Framework.RunOnFrameworkThread(() => { _boostCode = code; _boostUrl = url; then(code, venue); });
+			string venue = r.TryGetProperty("venue", out var v) ? v.GetString() ?? "" : "", pack = r.TryGetProperty("pack", out var pk) ? pk.GetString() ?? "" : "";
+			await Services.Framework.RunOnFrameworkThread(() => { _boostCode = code; _boostUrl = url; then(code, venue, pack); });
 		});
 	}
 
@@ -74,21 +74,22 @@ public sealed partial class Plugin
 				ImGui.EndCombo();
 			}
 		}
-		ImGui.TextColored(new Vector4(0.65f, 0.65f, 0.7f, 1f), "One booster pack of your venue's base pack – the code works once.");
+		ImGui.TextColored(new Vector4(0.65f, 0.65f, 0.7f, 1f), "One booster pack – the pack your venue chose on venuekit.club. The code works once.");
 		ImGui.Spacing();
 		if (_boostCode == "")
 		{
 			if (_busy) ImGui.BeginDisabled();
 			if (ImGui.Button("Send the code as /tell"))
-				BoosterGet((code, venue) =>
+				BoosterGet((code, venue, pack) =>
 				{
 					string to = $"/tell {_boostName}@{_boostWorld} ";
-					SendOne(to + $"A booster pack for you from {(venue != "" ? venue : "us")}! Your code: {code} – open it at venuekit.club/cards");
+					string what = pack != "" && !pack.Equals("Base pack", StringComparison.OrdinalIgnoreCase) ? $"a \"{pack}\" booster pack" : "a booster pack";
+					SendOne(to + $"{char.ToUpper(what[0]) + what[1..]} for you from {(venue != "" ? venue : "us")}! Your code: {code} – open it at venuekit.club/cards");
 					_boostMsg = "Sent to " + _boostName + ".";
 				});
 			ImGui.SameLine();
 			if (ImGui.Button("Only copy the code"))
-				BoosterGet((code, venue) => { ImGui.SetClipboardText(code); _boostMsg = "Copied – paste it where you like."; });
+				BoosterGet((code, venue, pack) => { ImGui.SetClipboardText(code); _boostMsg = "Copied – paste it where you like."; });
 			if (_busy) ImGui.EndDisabled();
 		}
 		else

@@ -86,8 +86,8 @@ public sealed partial class Plugin
 		{
 			// how many packs this guest gets – one code each, one /tell each (a few seconds apart, so the game sends them all)
 			ImGui.SetNextItemWidth(110);
-			if (ImGui.InputInt("Packs##bcount", ref _boostCount)) _boostCount = Math.Clamp(_boostCount, 1, 10);
-			ImGui.SameLine(); ImGui.TextColored(new Vector4(0.65f, 0.65f, 0.7f, 1f), "(1–10)");
+			if (ImGui.InputInt("Packs##bcount", ref _boostCount)) _boostCount = Math.Clamp(_boostCount, 1, 100);
+			ImGui.SameLine(); ImGui.TextColored(new Vector4(0.65f, 0.65f, 0.7f, 1f), "(1–100)");
 			if (_busy) ImGui.BeginDisabled();
 			if (ImGui.Button("Send the code as /tell"))
 				BoosterGet((codes, venue, pack) =>

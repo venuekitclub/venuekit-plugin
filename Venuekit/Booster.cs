@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace Venuekit;
 
@@ -14,6 +15,8 @@ public sealed partial class Plugin
 {
 	private string _boostName = "", _boostWorld = "", _boostCode = "", _boostUrl = "", _boostMsg = "", _boostSlug = "";
 	private bool _boostOpen;
+	private int _boostCount = 1;
+	private List<string> _boostCodes = new();
 
 	// the venues you may give boosters for. Works everywhere (not only inside the venue): the venue you stand in first,
 	// then the one whose ward / garden you are in, then the others
@@ -38,22 +41,25 @@ public sealed partial class Plugin
 			{
 				Name = "Give a booster pack",
 				PrefixChar = 'V',
-				OnClicked = _ => { _boostName = name; _boostWorld = world; _boostCode = ""; _boostUrl = ""; _boostMsg = ""; _boostSlug = links[0].Slug; _boostOpen = true; },
+				OnClicked = _ => { _boostName = name; _boostWorld = world; _boostCode = ""; _boostUrl = ""; _boostMsg = ""; _boostCodes = new(); _boostCount = 1; _boostSlug = links[0].Slug; _boostOpen = true; },
 			});
 		}
 		catch (Exception e) { Services.Log.Info("menu: " + e.Message); }
 	}
 
-	private void BoosterGet(Action<string, string, string> then)
+	private void BoosterGet(Action<List<string>, string, string> then)
 	{
 		var l = BoostLinks().FirstOrDefault(x => x.Slug == _boostSlug) ?? BoostLinks().FirstOrDefault();
 		if (l == null) { _boostMsg = "Your venue has not allowed you to give booster packs."; return; }
 		Run(async () =>
 		{
-			JsonElement r = await _api.Call("plugStaffBooster", l.Slug, l.Key);
+			JsonElement r = await _api.Call("plugStaffBooster", l.Slug, l.Key, _boostCount);
 			string code = r.TryGetProperty("code", out var c) ? c.GetString() ?? "" : "", url = r.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
 			string venue = r.TryGetProperty("venue", out var v) ? v.GetString() ?? "" : "", pack = r.TryGetProperty("pack", out var pk) ? pk.GetString() ?? "" : "";
-			await Services.Framework.RunOnFrameworkThread(() => { _boostCode = code; _boostUrl = url; then(code, venue, pack); });
+			var codes = new List<string>();
+			if (r.TryGetProperty("codes", out var cs) && cs.ValueKind == JsonValueKind.Array) foreach (var x in cs.EnumerateArray()) codes.Add(x.GetString() ?? "");
+			if (codes.Count == 0 && code != "") codes.Add(code);
+			await Services.Framework.RunOnFrameworkThread(() => { _boostCode = code; _boostUrl = url; _boostCodes = codes; then(codes, venue, pack); });
 		});
 	}
 
@@ -78,25 +84,43 @@ public sealed partial class Plugin
 		ImGui.Spacing();
 		if (_boostCode == "")
 		{
+			// how many packs this guest gets – one code each, one /tell each (a few seconds apart, so the game sends them all)
+			ImGui.SetNextItemWidth(110);
+			if (ImGui.InputInt("Packs##bcount", ref _boostCount)) _boostCount = Math.Clamp(_boostCount, 1, 10);
+			ImGui.SameLine(); ImGui.TextColored(new Vector4(0.65f, 0.65f, 0.7f, 1f), "(1–10)");
 			if (_busy) ImGui.BeginDisabled();
 			if (ImGui.Button("Send the code as /tell"))
-				BoosterGet((code, venue, pack) =>
+				BoosterGet((codes, venue, pack) =>
 				{
 					string to = $"/tell {_boostName}@{_boostWorld} ";
-					string what = pack != "" && !pack.Equals("Base pack", StringComparison.OrdinalIgnoreCase) ? $"a \"{pack}\" booster pack" : "a booster pack";
-					SendOne(to + $"{char.ToUpper(what[0]) + what[1..]} for you from {(venue != "" ? venue : "us")}! Your code: {code} – open it at venuekit.club/cards");
-					_boostMsg = "Sent to " + _boostName + ".";
+					string what = pack != "" && !pack.Equals("Base pack", StringComparison.OrdinalIgnoreCase) ? $"\"{pack}\" booster pack" : "booster pack";
+					string from = venue != "" ? venue : "us";
+					var msgs = codes.Select((c, i) => codes.Count == 1
+						? to + $"A {what} for you from {from}! Your code: {c} – open it at venuekit.club/cards"
+						: to + $"{what[0].ToString().ToUpper() + what[1..]} {i + 1}/{codes.Count} for you from {from}! Code: {c} – open it at venuekit.club/cards").ToList();
+					string who = _boostName;
+					_boostMsg = codes.Count == 1 ? "Sent to " + who + "." : $"Sending {codes.Count} codes to {who} …";
+					Task.Run(async () =>
+					{
+						for (int i = 0; i < msgs.Count; i++)
+						{
+							if (i > 0) await Task.Delay(2500);              // a little pause – the game drops chat messages that come too fast
+							string m = msgs[i];
+							await Services.Framework.RunOnFrameworkThread(() => SendOne(m));
+						}
+						if (msgs.Count > 1) _boostMsg = $"Sent {msgs.Count} codes to {who}.";
+					});
 				});
 			ImGui.SameLine();
 			if (ImGui.Button("Only copy the code"))
-				BoosterGet((code, venue, pack) => { ImGui.SetClipboardText(code); _boostMsg = "Copied – paste it where you like."; });
+				BoosterGet((codes, venue, pack) => { ImGui.SetClipboardText(string.Join(" ", codes)); _boostMsg = codes.Count == 1 ? "Copied – paste it where you like." : $"{codes.Count} codes copied – paste them where you like."; });
 			if (_busy) ImGui.EndDisabled();
 		}
 		else
 		{
-			ImGui.TextColored(new Vector4(1f, 0.8f, 0.35f, 1f), "Code: " + _boostCode);
+			ImGui.TextColored(new Vector4(1f, 0.8f, 0.35f, 1f), (_boostCodes.Count > 1 ? "Codes: " : "Code: ") + string.Join("  ", _boostCodes.Count > 0 ? _boostCodes : new List<string> { _boostCode }));
 			ImGui.SameLine();
-			if (ImGui.SmallButton("Copy")) { ImGui.SetClipboardText(_boostCode); _boostMsg = "Copied."; }
+			if (ImGui.SmallButton("Copy")) { ImGui.SetClipboardText(string.Join(" ", _boostCodes.Count > 0 ? _boostCodes : new List<string> { _boostCode })); _boostMsg = "Copied."; }
 			ImGui.SameLine();
 			if (ImGui.SmallButton("Copy link")) { ImGui.SetClipboardText(_boostUrl); _boostMsg = "Link copied."; }
 		}

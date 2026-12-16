@@ -289,7 +289,8 @@ internal static class VkRank
 		}
 		if (S.K == "nova")
 		{
-			for (int i = 0; i < S.Neb.Count; i++) { var n = S.Neb[i]; Soft(dl, P(n.X + 0.08f * MathF.Sin(T * 0.13f + n.Ph), n.Y + 0.08f * MathF.Cos(T * 0.11f + n.Ph)), n.R * w, n.C, 1.4f + 0.4f * MathF.Sin(T * 0.4f + i)); }
+			// nebula: a faint haze like on the website (there: 20 % on a screen layer) – ImGui paints it over the picture, so it stays very light
+			for (int i = 0; i < S.Neb.Count; i++) { var n = S.Neb[i]; Soft(dl, P(n.X + 0.08f * MathF.Sin(T * 0.13f + n.Ph), n.Y + 0.08f * MathF.Cos(T * 0.11f + n.Ph)), n.R * w, n.C, 0.28f + 0.08f * MathF.Sin(T * 0.4f + i)); }
 			foreach (var s in S.Stars)
 			{
 				float al = 0.25f + 0.75f * MathF.Pow(Math.Abs(MathF.Sin(T * s.F + s.Ph)), 3), rr = s.R * k * 1.4f;

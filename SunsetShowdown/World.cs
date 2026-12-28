@@ -108,21 +108,32 @@ public sealed partial class Plugin
 			if ((spect || g.Winner == "me") && (spect || (DateTime.UtcNow - _gameDoneAt).TotalSeconds < 8)) Sfx("victory", 0.7);
 		}
 
+		FxOnShow(g);   // first: the new lane results tell when a deadly hit lands (WorldKoAt)
 		// ---- KO: a card that dies shatters into pieces and is gone (WorldShards) – a card that was out already is not shown
 		var breaking = new HashSet<(int, string)>();
 		cards.RemoveAll(c =>
 		{
 			var k = (g.Id, c.L, c.Row);
-			if (c.F.Alive) { _wSeenAlive[k] = c.F.Card?.Id ?? ""; _wDie.Remove(k); return false; }
-			if (!_wSeenAlive.ContainsKey(k)) return true;
-			if (!_wDie.TryGetValue(k, out double t0)) { t0 = Time; _wDie[k] = t0; Sfx("shatter"); }
-			if (Time - t0 > ShatterTime) return true;
-			breaking.Add((c.L, c.Row));
-			return false;
+			string cid = c.F.Card?.Id ?? "";
+			// a card that broke once stays gone (cards do not come back – the view may still show it alive for a moment)
+			if (_wDie.TryGetValue(k, out double t0) && _wDieCard.GetValueOrDefault(k) == cid)
+			{
+				if (Time < t0) return false;                 // the deadly hit is still flying
+				if (Time - t0 > ShatterTime) return true;
+				breaking.Add((c.L, c.Row));
+				return false;
+			}
+			if (c.F.Alive) { _wSeenAlive[k] = cid; return false; }
+			if (!_wSeenAlive.ContainsKey(k)) return true;    // was out already
+			// it just died: at the hit of the lane (FxOnShow → WorldKoAt), else (burn, skills …) right now
+			t0 = _wKoAt.TryGetValue(k, out double at) && at > Time - 0.2 ? at : Time;
+			_wDie[k] = t0; _wDieCard[k] = cid;
+			Sfx("shatter", Math.Max(0, t0 - Time));
+			return Time < t0 ? false : !breaking.Add((c.L, c.Row));
 		});
 
 		// ---- the cards as textures (every frame – finishes, nebula and effects move)
-		foreach (var c in cards) WorldCardTex(g, (c.L, c.Row), c.F, c.Sw, !breaking.Contains((c.L, c.Row)));
+		foreach (var c in cards) WorldCardTex(g, (c.L, c.Row), c.F, c.Sw, false);   // no KO sign in the world – the card breaks instead
 		foreach (var gone in _wTex.Keys.Where(key => !cards.Any(c => (c.L, c.Row) == key)).ToList()) { _wTex[gone].Dispose(); _wTex.Remove(gone); }
 
 		// ---- into the world
@@ -440,6 +451,10 @@ public sealed partial class Plugin
 	private readonly Dictionary<(string, int, string), string> _wSeenAlive = new();
 	private readonly Dictionary<(string, int, string), double> _wDie = new();
 	private const double ShatterTime = 1.4;
+	private readonly Dictionary<(string, int, string), string> _wDieCard = new();
+	private readonly Dictionary<(string, int, string), double> _wKoAt = new();
+	// FxOnShow: this card is knocked out by a hit that lands at 'at'
+	private void WorldKoAt(Game g, int lane, string row, double at) => _wKoAt[(g.Id, lane, row)] = at;
 	private string _wWinSeen = "";
 	private readonly HashSet<string> _wDiceSeen = new();
 

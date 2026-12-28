@@ -100,6 +100,7 @@ public sealed partial class Plugin
 		// ---- into the world
 		_pct ??= PctService.Initialize(Services.PluginInterface, new PctOptions { EnableVfxRenderer = false, EnableKtkOutput = false });
 		var rects = new Dictionary<(int, string), (Vector2 Min, Vector2 Max)>();
+		var full = new Dictionary<(int, string), (Vector2 Min, Vector2 Max)>();
 		using (var draw = PctService.Draw(hints: new PctDrawHints { DefaultParams = new PctDxParams { OccludedAlpha = 0.22f, OcclusionTolerance = 0.12f } }))
 		{
 			if (draw == null) return;   // cutscene, loading screen …
@@ -119,6 +120,8 @@ public sealed partial class Plugin
 				var cardDown = -Vector3.UnitY * (cw * CardArt.Ratio);
 				var r = WorldRect(center - right / 2 - down / 2, right, cardDown);
 				if (r != null) rects[(c.L, c.Row)] = r.Value;
+				var rf = WorldRect(center - right / 2 - down / 2, right, down);
+				if (rf != null) full[(c.L, c.Row)] = rf.Value;
 			}
 		}
 
@@ -134,7 +137,127 @@ public sealed partial class Plugin
 		if (_fxRects.Count > 0) FxDraw(g, ImGui.GetBackgroundDrawList(), false);
 		_wLive = true;
 		_wStatus = "";
+
+		// ---- playing in the world: skills under your cards, switch + Fight on one side, chat / battle log on the other
+		if (_cfg.WorldControls && full.Count > 0) WorldControls(g, full);
 	}
+
+	// ====================== CONTROLS IN THE WORLD ======================
+	private const ImGuiWindowFlags WFlags = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings
+		| ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoDocking;
+
+	private void WorldControls(Game g, Dictionary<(int, string), (Vector2 Min, Vector2 Max)> full)
+	{
+		var vp = ImGui.GetMainViewport();
+		Vector2 lo = vp.Pos + new Vector2(8, 8), hi = vp.Pos + vp.Size - new Vector2(8, 8);
+		Vector2 Clamp(Vector2 v) => Vector2.Clamp(v, lo, hi);
+		Vector2 bmin = new(float.MaxValue), bmax = new(float.MinValue);
+		foreach (var r in full.Values) { bmin = Vector2.Min(bmin, r.Min); bmax = Vector2.Max(bmax, r.Max); }
+		float midY = (bmin.Y + bmax.Y) / 2;
+
+		// skills under your cards
+		if (g.Status != "done")
+			for (int L = 0; L < 3; L++)
+			{
+				var m = g.MineAt(L);
+				if (m == null || !m.Alive || !full.TryGetValue((L, "me"), out var r)) continue;
+				if (_album == null || !_album.Skills.TryGetValue(m.Sk, out var sk)) continue;
+				float cw = Math.Max(150, r.Max.X - r.Min.X + 30);
+				ImGui.SetNextWindowPos(Clamp(new Vector2((r.Min.X + r.Max.X) / 2, r.Max.Y + 4)), ImGuiCond.Always, new Vector2(0.5f, 0));
+				ImGui.SetNextWindowBgAlpha(0.6f);
+				try { if (ImGui.Begin("##sdw_sk" + L, WFlags)) DrawSkill(g, m, L, cw); }
+				finally { ImGui.End(); }
+			}
+
+		// switch + Fight
+		ImGui.SetNextWindowPos(Clamp(new Vector2(bmin.X - 14, midY)), ImGuiCond.Always, new Vector2(1, 0.5f));
+		ImGui.SetNextWindowBgAlpha(0.72f);
+		try { if (ImGui.Begin("##sdw_act", WFlags)) WorldAction(g); }
+		finally { ImGui.End(); }
+
+		// match chat / battle log
+		ImGui.SetNextWindowPos(Clamp(new Vector2(bmax.X + 14, midY)), ImGuiCond.Always, new Vector2(0, 0.5f));
+		ImGui.SetNextWindowSize(new Vector2(300, 280), ImGuiCond.Always);
+		ImGui.SetNextWindowBgAlpha(0.72f);
+		try { if (ImGui.Begin("##sdw_chat", WFlags & ~ImGuiWindowFlags.AlwaysAutoResize)) DrawMatchChat(g, new Vector2(0, 0)); }
+		finally { ImGui.End(); }
+	}
+
+	// the short version of the action area (Game.cs DrawAction)
+	private void WorldAction(Game g)
+	{
+		ImGui.TextColored(Fire, "Sunset Showdown");
+		ImGui.TextColored(Muted, $"Round {g.Round}  ·  vs {g.OppName}");
+		ImGui.Separator();
+		if (g.Status == "done")
+		{
+			if (g.Declined != "") ImGui.TextColored(Muted, g.Declined == "me" ? "You declined this challenge." : "They declined your challenge.");
+			else ImGui.TextColored(g.Winner == "me" ? Good : Fire, g.Winner == "me" ? "You won!" : "You lost.");
+			if (g.GaveUp != "") ImGui.TextColored(Muted, g.GaveUp == "me" ? "(you gave up)" : "(they gave up)");
+			if (ImGui.Button("Close the field##wclose")) { _gameId = ""; _game = null; _sd = null; }
+			return;
+		}
+		switch (g.Phase)
+		{
+			case "plan":
+				{
+					ImGui.TextUnformatted("Switch:");
+					int[][] pairs = { new[] { 0, 1 }, new[] { 0, 2 }, new[] { 1, 2 } };
+					foreach (var p in pairs)
+					{
+						var a = g.MineAt(p[0]); var b = g.MineAt(p[1]);
+						if (!((a?.Alive ?? false) || (b?.Alive ?? false))) continue;
+						bool on = g.Sw != null && g.Sw[0] == p[0] && g.Sw[1] == p[1];
+						if (ImGui.SmallButton((on ? "[x] " : "") + $"Lane {p[0] + 1} <> {p[1] + 1}##wsw{p[0]}{p[1]}")) Move("sdSwitch", p[0], p[1]);
+					}
+					if (ImGui.SmallButton((g.Sw == null ? "[x] " : "") + "No switch##wsw-")) Move("sdSwitch", -1, -1);
+					if (ImGui.IsItemHovered()) ImGui.SetTooltip("A switch costs a turn: both cards still fight in their old lanes this round, but only take damage. They trade places at the end of the round.");
+					ImGui.Spacing();
+					ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.75f, 0.32f, 0.12f, 1));
+					ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.9f, 0.42f, 0.16f, 1));
+					bool fight = ImGui.Button("Fight!##wfight", new Vector2(170, 38));
+					ImGui.PopStyleColor(2);
+					if (fight && !_busy) Move("sdRoll");
+					break;
+				}
+			case "wait-plan": ImGui.TextColored(Muted, $"{g.OppName} is planning..."); break;
+			case "react":
+				ImGui.TextUnformatted($"Lane {g.Lane + 1}: {g.EffMe} : {g.EffOpp}  ({g.ReactLeft} s)");
+				if (ImGui.Button("Pass##wpass")) Move("sdReact", -1);
+				break;
+			case "wait-react": ImGui.TextColored(Muted, $"{g.OppName} may react..."); break;
+			default: ImGui.TextColored(Muted, $"Lane {g.Lane + 1}: rolling..."); break;
+		}
+	}
+
+	// ====================== ROLLS ON THE CARDS ======================
+	// the roll of each lane shows big on both cards for a few seconds (and live while the lane is rolling)
+	private readonly Dictionary<string, double> _wRollSeen = new();
+	private string _wRollGame = "";
+	private const double RollShow = 4.5;
+	private (int V, Vector4 Col, float A, float Pop)? WorldRoll(Game g, int L, string row)
+	{
+		if (_wRollGame != g.Id) { _wRollGame = g.Id; _wRollSeen.Clear(); foreach (var e0 in g.Cur.Concat(g.Last)) if (e0.T == "lane") _wRollSeen[RollKey(g, e0)] = -100; }
+		// live: the lane that is rolling right now
+		if (g.Lane == L && (g.Phase == "roll" || g.Phase == "react" || g.Phase == "wait-react"))
+		{
+			int? v = row == "me" ? (g.EffMe ?? g.RollMe) : (g.EffOpp ?? g.RollOpp);
+			if (v != null) return (v.Value, Ice, 1, 1);
+		}
+		var res = g.Lane >= 0 ? g.Cur : g.Last;
+		var e = res.LastOrDefault(x => x.T == "lane" && x.L == L);
+		if (e == null) return null;
+		string key = RollKey(g, e);
+		if (!_wRollSeen.TryGetValue(key, out double at)) { at = Time; _wRollSeen[key] = at; }
+		double age = Time - at;
+		if (age > RollShow) return null;
+		bool mine = row == "me";
+		var col = e.Win == "" ? Muted : (e.Win == "A") == mine ? Good : Fire;
+		float a = (float)Math.Clamp((RollShow - age) / 0.6, 0, 1);
+		float pop = 1 + 0.35f * (float)Math.Max(0, 1 - age / 0.25);
+		return (mine ? e.A : e.B, col, a, pop);
+	}
+	private static string RollKey(Game g, Ev e) => $"{g.Id}:{e.N}:{e.L}:{e.A}:{e.B}";
 
 	// the screen rectangle of a card in the world (null when part of it is behind the camera)
 	private static (Vector2, Vector2)? WorldRect(Vector3 tl, Vector3 right, Vector3 down)
@@ -192,6 +315,21 @@ public sealed partial class Plugin
 			float a = 1 - (float)((Time - t0) / 0.45);
 			if (a > 0) dl.AddRectFilled(p, p + new Vector2(w, h), ImGui.GetColorU32(new Vector4(0.85f, 0.97f, 1, 0.55f * a)), w * 0.06f);
 		}
+		// the roll of this lane, big in the middle of the card
+		var g = _game;
+		var roll = g != null ? WorldRoll(g, key.Item1, key.Item2) : null;
+		if (roll != null)
+		{
+			var (v, col0, al, pop) = roll.Value;
+			string t = v.ToString();
+			float fs0 = w * 0.3f * pop, tw = CardArt.TextW(t, fs0);
+			var c0 = p + new Vector2(w / 2, h * 0.52f);
+			Vector2 r0 = c0 - new Vector2(tw / 2 + w * 0.08f, fs0 * 0.62f), r1 = c0 + new Vector2(tw / 2 + w * 0.08f, fs0 * 0.62f);
+			dl.AddRectFilled(r0, r1, ImGui.GetColorU32(new Vector4(0.03f, 0.04f, 0.07f, 0.78f * al)), fs0 * 0.35f);
+			dl.AddRect(r0, r1, ImGui.GetColorU32(new Vector4(col0.X, col0.Y, col0.Z, 0.9f * al)), fs0 * 0.35f, ImDrawFlags.None, 3);
+			dl.AddText(ImGui.GetFont(), fs0, c0 - new Vector2(tw / 2, fs0 / 2) + new Vector2(2, 2), ImGui.GetColorU32(new Vector4(0, 0, 0, 0.7f * al)), t);
+			dl.AddText(ImGui.GetFont(), fs0, c0 - new Vector2(tw / 2, fs0 / 2), ImGui.GetColorU32(new Vector4(col0.X, col0.Y, col0.Z, al)), t);
+		}
 		// HP bar
 		Vector2 b0 = p + new Vector2(0, h + 6), b1 = b0 + new Vector2(w, WBar - 6);
 		float k = f.Max > 0 ? Math.Clamp((float)f.Hp / f.Max, 0, 1) : 0;
@@ -226,6 +364,8 @@ public sealed partial class Plugin
 		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Your cards and your opponent's cards float as holograms in front of the characters – with all card effects and the battle effects flying between them.\nOnly on your screen. Your opponent sees it only if they turn it on, too.\nYou still play in this window.");
 		if (!_cfg.WorldCards) return;
 		ImGui.Indent();
+		if (ImGui.Checkbox("Play in the world (skills, Fight, chat)", ref _cfg.WorldControls)) Save();
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Skill buttons under your cards, switch and Fight on one side, the match chat and battle log on the other.\nYou can close the Showdown window and play right there.");
 		if (ImGui.Checkbox("Always in front of me", ref _cfg.WorldFixed)) Save();
 		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Off: when your opponent stands close by, the field lies between the two of you.\nOn: always your row in front of you and theirs a few metres further.");
 		ImGui.SetNextItemWidth(160);

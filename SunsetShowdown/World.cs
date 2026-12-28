@@ -100,14 +100,28 @@ public sealed partial class Plugin
 			if (m != null) cards.Add((L, "me", m, meRow + side * off + Vector3.UnitY * (hMe * S + lift), g.Sw != null && g.Sw.Contains(L)));
 		}
 
+		// ---- KO: a card that dies shatters into pieces and is gone (WorldShards) – a card that was out already is not shown
+		var breaking = new HashSet<(int, string)>();
+		cards.RemoveAll(c =>
+		{
+			var k = (g.Id, c.L, c.Row);
+			if (c.F.Alive) { _wSeenAlive[k] = c.F.Card?.Id ?? ""; _wDie.Remove(k); return false; }
+			if (!_wSeenAlive.ContainsKey(k)) return true;
+			if (!_wDie.TryGetValue(k, out double t0)) { t0 = Time; _wDie[k] = t0; }
+			if (Time - t0 > ShatterTime) return true;
+			breaking.Add((c.L, c.Row));
+			return false;
+		});
+
 		// ---- the cards as textures (every frame – finishes, nebula and effects move)
-		foreach (var c in cards) WorldCardTex(g, (c.L, c.Row), c.F, c.Sw);
+		foreach (var c in cards) WorldCardTex(g, (c.L, c.Row), c.F, c.Sw, !breaking.Contains((c.L, c.Row)));
 		foreach (var gone in _wTex.Keys.Where(key => !cards.Any(c => (c.L, c.Row) == key)).ToList()) { _wTex[gone].Dispose(); _wTex.Remove(gone); }
 
 		// ---- into the world
 		_pct ??= PctService.Initialize(Services.PluginInterface, new PctOptions { EnableVfxRenderer = false, EnableKtkOutput = false });
 		var rects = new Dictionary<(int, string), (Vector2 Min, Vector2 Max)>();
 		var full = new Dictionary<(int, string), (Vector2 Min, Vector2 Max)>();
+		var shards = new List<(IDrawListTextureWrap Tex, (Vector2 TL, Vector2 TR, Vector2 BL, Vector2 BR) Q, double T0, int Seed)>();
 		using (var draw = PctService.Draw(hints: new PctDrawHints { DefaultParams = new PctDxParams { OccludedAlpha = 0.22f, OcclusionTolerance = 0.12f } }))
 		{
 			if (draw == null) return;   // cutscene, loading screen …
@@ -122,6 +136,12 @@ public sealed partial class Plugin
 				Vector3 tl = center - right / 2 - down / 2, tr = tl + right, bl = tl + down;
 				if (Services.GameGui.WorldToScreen(tl, out var a) && Services.GameGui.WorldToScreen(tr, out var b) && Services.GameGui.WorldToScreen(bl, out var e))
 					if ((b.X - a.X) * (e.Y - a.Y) - (b.Y - a.Y) * (e.X - a.X) < 0) right = -right;
+				if (breaking.Contains((c.L, c.Row)))
+				{
+					var q = WorldQuad(center - right / 2 - down / 2, right, down);
+					if (q != null) shards.Add((tex, q.Value, _wDie[(g.Id, c.L, c.Row)], c.L * 7 + (c.Row == "me" ? 0 : 3)));
+					continue;
+				}
 				draw.AddImage(tex, center, right, down);
 				// where it is on the screen (for the battle effects) – only the card, not the HP bar
 				var cardDown = -Vector3.UnitY * (cw * CardArt.Ratio);
@@ -131,6 +151,8 @@ public sealed partial class Plugin
 				if (rf != null) full[(c.L, c.Row)] = rf.Value;
 			}
 		}
+
+		foreach (var sh in shards) WorldShards(sh.Tex, sh.Q, sh.T0, sh.Seed);
 
 		// ---- battle effects between the cards
 		FxOnShow(g);
@@ -402,6 +424,68 @@ public sealed partial class Plugin
 	}
 	private static string RollKey(Game g, Ev e) => $"{g.Id}:{e.N}:{e.L}:{e.A}:{e.B}";
 
+	// ====================== KO: THE CARD SHATTERS ======================
+	private readonly Dictionary<(string, int, string), string> _wSeenAlive = new();
+	private readonly Dictionary<(string, int, string), double> _wDie = new();
+	private const double ShatterTime = 1.4;
+
+	// the four screen corners of a card in the world (null when part of it is behind the camera)
+	private static (Vector2, Vector2, Vector2, Vector2)? WorldQuad(Vector3 tl, Vector3 right, Vector3 down)
+	{
+		if (!Services.GameGui.WorldToScreen(tl, out var a) || !Services.GameGui.WorldToScreen(tl + right, out var b)
+			|| !Services.GameGui.WorldToScreen(tl + down, out var c) || !Services.GameGui.WorldToScreen(tl + right + down, out var d)) return null;
+		return (a, b, c, d);
+	}
+
+	// the card breaks into pieces: a grid with crooked lines, every piece flies off, spins and fades
+	private void WorldShards(IDrawListTextureWrap tex, (Vector2 TL, Vector2 TR, Vector2 BL, Vector2 BR) q, double t0, int seed)
+	{
+		float age = (float)(Time - t0);
+		if (age < 0 || age > ShatterTime) return;
+		var dl = ImGui.GetBackgroundDrawList();
+		const int NX = 4, NY = 6;
+		var rnd = new Random(seed * 7919 + 17);
+		// texture area of the card (without the frame margin and the HP bar)
+		float tw = tex.Width, th = tex.Height, cw = WTexW, chh = WTexW * CardArt.Ratio;
+		Vector2 uv0 = new(4 / tw, 4 / th), uv1 = new((4 + cw) / tw, (4 + chh) / th);
+		// crooked grid points (0..1), the outer edge stays straight
+		var gp = new Vector2[NX + 1, NY + 1];
+		for (int x = 0; x <= NX; x++)
+			for (int y = 0; y <= NY; y++)
+			{
+				float jx = x == 0 || x == NX ? 0 : (float)(rnd.NextDouble() - 0.5) * 0.5f / NX;
+				float jy = y == 0 || y == NY ? 0 : (float)(rnd.NextDouble() - 0.5) * 0.5f / NY;
+				gp[x, y] = new Vector2((float)x / NX + jx, (float)y / NY + jy);
+			}
+		Vector2 P(Vector2 u) => Vector2.Lerp(Vector2.Lerp(q.TL, q.TR, u.X), Vector2.Lerp(q.BL, q.BR, u.X), u.Y);
+		Vector2 UV(Vector2 u) => Vector2.Lerp(uv0, uv1, u);
+		var center = (q.TL + q.TR + q.BL + q.BR) / 4;
+		float size = Vector2.Distance(q.TL, q.BR);
+		// a short white flash when it breaks
+		if (age < 0.12f) dl.AddQuadFilled(q.TL, q.TR, q.BR, q.BL, ImGui.GetColorU32(new Vector4(0.9f, 0.97f, 1, 0.75f * (1 - age / 0.12f))));
+		float hold = 0.08f;   // the cracks show for a moment before the pieces fly
+		for (int x = 0; x < NX; x++)
+			for (int y = 0; y < NY; y++)
+			{
+				Vector2 a = gp[x, y], b = gp[x + 1, y], c = gp[x + 1, y + 1], d = gp[x, y + 1];
+				Vector2 pa = P(a), pb = P(b), pc = P(c), pd = P(d);
+				var mid = (pa + pb + pc + pd) / 4;
+				var dir = mid - center; float len = dir.Length(); dir = len > 0.01f ? dir / len : new Vector2(0, -1);
+				float sp = size * (0.55f + 0.7f * (float)rnd.NextDouble());
+				float spin = (float)(rnd.NextDouble() - 0.5) * 7f;
+				float tt = Math.Max(0, age - hold);
+				var off = dir * sp * tt + new Vector2(0, size * 1.6f * tt * tt) + new Vector2(0, -size * 0.35f * tt);   // out, up a little, then down
+				float rot = spin * tt;
+				float alpha = Math.Clamp(1 - (age - 0.45f) / (float)(ShatterTime - 0.45), 0, 1);
+				float shrink = 1 - 0.35f * Math.Clamp(tt / (float)ShatterTime, 0, 1);
+				Vector2 R(Vector2 p) { var v = (p - mid) * shrink; float cs = MathF.Cos(rot), sn = MathF.Sin(rot); return mid + off + new Vector2(v.X * cs - v.Y * sn, v.X * sn + v.Y * cs); }
+				uint col = ImGui.GetColorU32(new Vector4(1, 1, 1, alpha));
+				dl.AddImageQuad(tex.Handle, R(pa), R(pb), R(pc), R(pd), UV(a), UV(b), UV(c), UV(d), col);
+				// a bright edge on every piece
+				dl.AddQuad(R(pa), R(pb), R(pc), R(pd), ImGui.GetColorU32(new Vector4(0.85f, 0.95f, 1, 0.55f * alpha)), 1.2f);
+			}
+	}
+
 	// the screen rectangle of a card in the world (null when part of it is behind the camera)
 	private static (Vector2, Vector2)? WorldRect(Vector3 tl, Vector3 right, Vector3 down)
 	{
@@ -436,7 +520,7 @@ public sealed partial class Plugin
 	}
 
 	// one card (+ KO, switch frame, hit flash and HP bar) into its texture
-	private void WorldCardTex(Game g, (int, string) key, Fighter f, bool switching)
+	private void WorldCardTex(Game g, (int, string) key, Fighter f, bool switching, bool ko = true)
 	{
 		float w = WTexW, h = w * CardArt.Ratio;
 		var size = new Vector2(w + 8, h + WBar + 8);
@@ -446,7 +530,7 @@ public sealed partial class Plugin
 		var dl = dd.ListPtr;
 		var p = new Vector2(4, 4);
 		CardArt.Draw(dl, _tex, f.Card!, f.Venue, p, w, new CardArt.Opts { Stats = true, Skills = _album?.Skills, Hp = f.Hp, Time = Time, Desc = false });
-		if (!f.Alive)
+		if (!f.Alive && ko)
 		{
 			dl.AddRectFilled(p, p + new Vector2(w, h), ImGui.GetColorU32(new Vector4(0, 0, 0, 0.72f)), w * 0.06f);
 			string ko = "KO";

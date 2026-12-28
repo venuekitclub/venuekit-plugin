@@ -248,11 +248,12 @@ public sealed partial class Plugin
 				var m = g.MineAt(L);
 				if (m == null || !m.Alive || !full.TryGetValue((L, "me"), out var r)) continue;
 				if (_album == null || !_album.Skills.TryGetValue(m.Sk, out var sk)) continue;
-				float cw = Math.Max(150, r.Max.X - r.Min.X + 30);
+				float cw = Math.Max(80, r.Max.X - r.Min.X);   // as wide as the card – only the target picker may be wider
 				ImGui.SetNextWindowPos(Clamp(new Vector2((r.Min.X + r.Max.X) / 2, r.Max.Y + 4)), ImGuiCond.Always, new Vector2(0.5f, 0));
 				ImGui.SetNextWindowBgAlpha(0.6f);
-				try { if (ImGui.Begin("##sdw_sk" + L, WFlags)) DrawSkill(g, m, L, cw); }
-				finally { ImGui.End(); }
+				ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(4, 3));
+				try { if (ImGui.Begin("##sdw_sk" + L, WFlags)) WorldSkill(g, m, sk, L, cw - 8); }
+				finally { ImGui.End(); ImGui.PopStyleVar(); }
 			}
 
 		// switch + Fight
@@ -267,6 +268,47 @@ public sealed partial class Plugin
 		ImGui.SetNextWindowBgAlpha(0.72f);
 		try { if (ImGui.Begin("##sdw_chat", WFlags & ~ImGuiWindowFlags.AlwaysAutoResize)) DrawMatchChat(g, new Vector2(0, 0)); }
 		finally { ImGui.End(); }
+	}
+
+	// the skill under a card in the world: short (as wide as the card), the whole text on mouse-over
+	private void WorldSkill(Game g, Fighter m, SkillInfo sk, int L, float w)
+	{
+		string kind = sk.Kind == "active" ? "active – once per round" : sk.Kind == "reactive" ? "reaction – works by itself" : "passive – works by itself";
+		void Tip(string extra = "") { if (ImGui.IsItemHovered()) ImGui.SetTooltip(sk.Name + "  (" + kind + ")" + (m.Silenced ? "  – silenced" : "") + "\n" + sk.Text + extra); }
+		if (sk.Kind != "active" || g.Phase != "plan")
+		{
+			ImGui.TextColored(Muted, Fit(sk.Name + (sk.Kind == "active" ? " (next round)" : ""), w));
+			Tip();
+			return;
+		}
+		if (g.Plan.TryGetValue(L, out int t))
+		{
+			string to = sk.Target == "self" ? "" : sk.Target == "amount" ? $"\nPlanned: {t} HP into ATK" : sk.Target == "predict" ? (t == 1 ? "\nPlanned: Loss" : "\nPlanned: Win")
+				: sk.Target == "enemy" ? $"\nPlanned: enemy lane {t + 1}" : sk.Target == "any" && t >= 3 ? $"\nPlanned: enemy lane {t - 2}" : $"\nPlanned: your lane {t + 1}";
+			ImGui.TextColored(Good, "Planned");
+			Tip(to);
+			ImGui.SameLine(0, 4);
+			if (ImGui.SmallButton("Undo##wsku" + L)) Move("sdSkill", L, -1);
+			return;
+		}
+		if (_skPick == L) { DrawSkill(g, m, L, Math.Max(w, 200)); return; }   // choosing the target
+		ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.16f, 0.42f, 0.62f, 1f));
+		ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.22f, 0.55f, 0.8f, 1f));
+		bool use = ImGui.Button(Fit("Use skill", w - 8) + "##wsk" + L, new Vector2(w, 0));
+		ImGui.PopStyleColor(2);
+		Tip();
+		if (use)
+		{
+			if (sk.Target == "self") Move("sdSkill", L, L);
+			else { _skPick = L; _amount = Math.Min(50, Math.Max(1, m.Hp - 1)); }
+		}
+	}
+	// a text cut to a width (...)
+	private static string Fit(string s, float w)
+	{
+		if (ImGui.CalcTextSize(s).X <= w) return s;
+		while (s.Length > 1 && ImGui.CalcTextSize(s + "...").X > w) s = s[..^1];
+		return s.TrimEnd() + "...";
 	}
 
 	// the short version of the action area (Game.cs DrawAction)

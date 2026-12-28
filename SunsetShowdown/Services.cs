@@ -17,4 +17,5 @@ internal sealed class Services
 	[PluginService] public static IObjectTable ObjectTable { get; private set; } = null!;
 	[PluginService] public static ITargetManager TargetManager { get; private set; } = null!;
 	[PluginService] public static IContextMenu ContextMenu { get; private set; } = null!;
+	[PluginService] public static IGameGui GameGui { get; private set; } = null!;
 }

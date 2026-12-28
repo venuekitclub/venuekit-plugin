@@ -91,7 +91,7 @@ public sealed partial class Plugin
 			JsonElement r = await _api.Call("sdpChallenge", key, h);
 			string id = J.Str(r, "id");
 			Services.Chat.Print($"[Sunset Showdown] You challenged {name}! Pick your 3 cards now.");
-			await Services.Framework.RunOnFrameworkThread(() => { _open = true; _tab = 2; StartPick(id); });
+			await Services.Framework.RunOnFrameworkThread(() => { if (id != "") _oppChar[id] = name; _open = true; _tab = 2; StartPick(id); });
 		});
 	}
 
@@ -163,7 +163,7 @@ public sealed partial class Plugin
 			QTick();
 			bool chatLive = _game != null && _game.Status == "done" && !_game.Ai && _open && (now - _gameDoneAt).TotalMinutes < 15;   // after the end the chat stays live a while ("gg")
 			if (_game != null && _game.Status != "done") _gameDoneAt = now;
-			if (_gameId != "" && (_open || _fast) && (_game == null || _game.Status != "done" || chatLive) && now - _gameAt > TimeSpan.FromSeconds(_fast || _open ? 2 : 10)) RefreshGame();
+			if (_gameId != "" && (_open || _fast || WorldWanted) && (_game == null || _game.Status != "done" || chatLive) && now - _gameAt > TimeSpan.FromSeconds(_fast || _open || WorldWanted ? 2 : 10)) RefreshGame();
 		}
 		catch (Exception e) { Services.Log.Info("update: " + e.Message); }
 	}
@@ -266,6 +266,7 @@ public sealed partial class Plugin
 		if (ImGui.Button("Accept – pick my cards"))
 		{
 			_invites.RemoveAt(0);
+			_oppChar[id] = from;
 			_open = true; _tab = 2;
 			if (_album == null) LoadAlbum();
 			StartPick(id);
@@ -666,7 +667,7 @@ public sealed partial class Plugin
 			ImGui.EndGroup();
 			maxY = Math.Max(maxY, ImGui.GetItemRectMax().Y - ImGui.GetWindowPos().Y + ImGui.GetScrollY());
 		}
-		FxDraw(g);   // ✨ Nova boards + effects (Fx.cs)
+		if (!_wLive) FxDraw(g);   // ✨ Nova boards + effects (Fx.cs) – with the world view on, the effects fly in the world (World.cs)
 		ImGui.SetCursorPos(new Vector2(x0, maxY + 6));
 		ImGui.TextColored(Muted, "You:");
 		ImGui.SameLine();

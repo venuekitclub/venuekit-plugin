@@ -1,0 +1,244 @@
+using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Interface.Textures.TextureWraps;
+using Dalamud.Interface.Utility;
+using Pictomancy;
+using System.Numerics;
+
+namespace SunsetShowdown;
+
+// 🌍 The match in the game world (optional, OFF by default – Settings → "Show my matches in the game world").
+//  • every card is drawn with the same code as in the window (CardArt: finishes, Nova nebula, ranks, live ATK/HP)
+//    into its own texture, every frame – so all effects keep moving
+//  • Pictomancy (sourpuh, AGPL-3.0) puts these textures into the world with depth: pillars and people in front hide them
+//  • the battle effects (Fx.cs) fly between the places of the cards on the screen
+//  • opponent close by (15 yalms) → the field lies between the two of you, your cards in front of you, theirs in front of them;
+//    otherwise (or "Always in front of me") their row stands a few metres in front of you, facing you
+// Only on this screen – nothing is sent anywhere. Idea: HoloDuel by Sunset Coast.
+// If anything in here fails, it switches itself off (with a note in the settings) – the window keeps working.
+public sealed partial class Plugin
+{
+	private PctContext? _pct;
+	private bool _wFailed;
+	private string _wStatus = "";
+	private bool _wLive;   // the world board was drawn in the last frame → the window leaves the battle effects to it
+	private readonly Dictionary<(int, string), IDrawListTextureWrap> _wTex = new();
+	private Vector3 _wAnchor;
+	private float _wYaw;
+	private ushort _wTerr;
+	private string _wGame = "";
+	private readonly Dictionary<string, string> _oppChar = new();   // match → opponent's character (from the challenge / invite) – only kept here
+	private const float WTexW = 300;      // texture width of one card (pixels)
+	private const float WBar = 26;        // HP bar under the card (pixels)
+
+	private bool WorldWanted => _cfg.WorldCards && !_wFailed && _gameId != "";
+
+	private void DrawWorld()
+	{
+		bool was = _wLive;
+		_wLive = false;
+		if (!_cfg.WorldCards || _wFailed) { if (_wTex.Count > 0) WorldRelease(); return; }
+		var g = _game;
+		var me = Services.ObjectTable.LocalPlayer;
+		if (g == null || me == null || g.V != 2 || g.Mine.Count == 0 || g.Status == "pick") return;
+		if (g.Status == "done" && (DateTime.UtcNow - _gameDoneAt).TotalSeconds > 90) return;   // the last picture stays a little after the end
+		try { DrawWorldInner(g, me); }
+		catch (Exception e)
+		{
+			_wFailed = true; _wLive = false;
+			_wStatus = "The world view stopped: " + e.Message;
+			Services.Log.Error(e, "Sunset Showdown world view");
+			try { WorldRelease(); _pct?.Dispose(); } catch { }
+			_pct = null;
+		}
+		if (was && !_wLive) _fxRects.Clear();
+	}
+
+	private void DrawWorldInner(Game g, IPlayerCharacter me)
+	{
+		ushort terr = (ushort)Services.ClientState.TerritoryType;
+		Vector3 P = me.Position;
+		float S = Math.Clamp(_cfg.WorldSize, 0.5f, 2.5f);
+		float cw = 0.55f * S, ch = cw * (CardArt.Ratio + WBar / WTexW), gap = cw * 1.28f;
+		float lift = Math.Clamp(_cfg.WorldHeight, -1f, 2f);
+
+		// ---- where the two rows stand
+		var opp = _cfg.WorldFixed ? null : WorldOpp(g, me);
+		Vector3 dir, meRow, oppRow;
+		if (opp != null)
+		{
+			var d = opp.Position - P; d.Y = 0;
+			float len = Math.Max(0.5f, d.Length());
+			dir = d / len;
+			float k = Math.Min(1.4f, len * 0.3f);
+			meRow = P + dir * k; oppRow = opp.Position - dir * k;
+			_wGame = "";   // when they walk away, anchor anew
+		}
+		else
+		{
+			if (_wGame != g.Id || _wTerr != terr || Vector3.Distance(P, _wAnchor) > 8) { _wAnchor = P; _wYaw = me.Rotation; _wGame = g.Id; _wTerr = terr; }
+			dir = new Vector3(MathF.Sin(_wYaw), 0, MathF.Cos(_wYaw));
+			meRow = _wAnchor + dir * 1.5f; oppRow = _wAnchor + dir * (1.5f + 3.2f * S);
+		}
+		var side = new Vector3(dir.Z, 0, -dir.X);
+		// lane 1 on the left of the screen, like in the window
+		if (Services.GameGui.WorldToScreen(meRow - side, out var sl) && Services.GameGui.WorldToScreen(meRow + side, out var sr) && sl.X > sr.X) side = -side;
+
+		var cards = new List<(int L, string Row, Fighter F, Vector3 C, bool Sw)>();
+		for (int L = 0; L < 3; L++)
+		{
+			var m = g.MineAt(L); var o = g.TheirsAt(L);
+			float off = (L - 1) * gap;
+			if (o != null) cards.Add((L, "opp", o, oppRow + side * off + Vector3.UnitY * (1.75f * S + lift), g.OppSw != null && g.OppSw.Contains(L)));
+			if (m != null) cards.Add((L, "me", m, meRow + side * off + Vector3.UnitY * (0.95f * S + lift), g.Sw != null && g.Sw.Contains(L)));
+		}
+
+		// ---- the cards as textures (every frame – finishes, nebula and effects move)
+		foreach (var c in cards) WorldCardTex((c.L, c.Row), c.F, c.Sw);
+		foreach (var gone in _wTex.Keys.Where(key => !cards.Any(c => (c.L, c.Row) == key)).ToList()) { _wTex[gone].Dispose(); _wTex.Remove(gone); }
+
+		// ---- into the world
+		_pct ??= PctService.Initialize(Services.PluginInterface, new PctOptions { EnableVfxRenderer = false, EnableKtkOutput = false });
+		var rects = new Dictionary<(int, string), (Vector2 Min, Vector2 Max)>();
+		using (var draw = PctService.Draw(hints: new PctDrawHints { DefaultParams = new PctDxParams { OccludedAlpha = 0.22f, OcclusionTolerance = 0.12f } }))
+		{
+			if (draw == null) return;   // cutscene, loading screen …
+			foreach (var c in cards)
+			{
+				if (!_wTex.TryGetValue((c.L, c.Row), out var tex)) continue;
+				// gently floating, like a hologram
+				var center = c.C + Vector3.UnitY * (0.03f * S * MathF.Sin((float)Time * 1.6f + c.L * 1.3f + (c.Row == "me" ? 0 : 2)));
+				var right = side * cw;
+				var down = -Vector3.UnitY * ch;
+				// seen from behind: flip, so the card is never mirrored
+				Vector3 tl = center - right / 2 - down / 2, tr = tl + right, bl = tl + down;
+				if (Services.GameGui.WorldToScreen(tl, out var a) && Services.GameGui.WorldToScreen(tr, out var b) && Services.GameGui.WorldToScreen(bl, out var e))
+					if ((b.X - a.X) * (e.Y - a.Y) - (b.Y - a.Y) * (e.X - a.X) < 0) right = -right;
+				draw.AddImage(tex, center, right, down);
+				// where it is on the screen (for the battle effects) – only the card, not the HP bar
+				var cardDown = -Vector3.UnitY * (cw * CardArt.Ratio);
+				var r = WorldRect(center - right / 2 - down / 2, right, cardDown);
+				if (r != null) rects[(c.L, c.Row)] = r.Value;
+			}
+		}
+
+		// ---- battle effects between the cards
+		FxOnShow(g);
+		_fxRects.Clear();
+		_fxBoard = null;
+		foreach (var kv in rects)
+		{
+			_fxRects[kv.Key] = kv.Value;
+			_fxBoard = _fxBoard == null ? kv.Value : (Vector2.Min(_fxBoard.Value.Min, kv.Value.Min), Vector2.Max(_fxBoard.Value.Max, kv.Value.Max));
+		}
+		if (_fxRects.Count > 0) FxDraw(g, ImGui.GetBackgroundDrawList(), false);
+		_wLive = true;
+		_wStatus = "";
+	}
+
+	// the screen rectangle of a card in the world (null when part of it is behind the camera)
+	private static (Vector2, Vector2)? WorldRect(Vector3 tl, Vector3 right, Vector3 down)
+	{
+		var pts = new[] { tl, tl + right, tl + down, tl + right + down };
+		Vector2 mn = new(float.MaxValue), mx = new(float.MinValue);
+		foreach (var p in pts)
+		{
+			if (!Services.GameGui.WorldToScreen(p, out var s)) return null;
+			mn = Vector2.Min(mn, s); mx = Vector2.Max(mx, s);
+		}
+		return (mn, mx);
+	}
+
+	// the opponent's character, if they are close by (found by name – never sent anywhere)
+	private IPlayerCharacter? WorldOpp(Game g, IPlayerCharacter me)
+	{
+		if (g.Ai) return null;
+		var names = new List<string>();
+		if (_oppChar.TryGetValue(g.Id, out var n) && n != "") names.Add(n);
+		if (g.OppName != "") names.Add(g.OppName);
+		for (int i = 0; i < names.Count; i++) { int at = names[i].IndexOf('@'); if (at > 0) names[i] = names[i][..at]; names[i] = names[i].Trim(); }
+		IPlayerCharacter? best = null; float bd = 15;
+		foreach (var o in Services.ObjectTable)
+		{
+			if (o is not IPlayerCharacter pc || pc.GameObjectId == me.GameObjectId) continue;
+			string nm = pc.Name.TextValue;
+			if (!names.Any(x => x.Equals(nm, StringComparison.OrdinalIgnoreCase))) continue;
+			float d = Vector3.Distance(pc.Position, me.Position);
+			if (d < bd) { bd = d; best = pc; }
+		}
+		return best;
+	}
+
+	// one card (+ KO, switch frame, hit flash and HP bar) into its texture
+	private void WorldCardTex((int, string) key, Fighter f, bool switching)
+	{
+		float w = WTexW, h = w * CardArt.Ratio;
+		var size = new Vector2(w + 8, h + WBar + 8);
+		if (!_wTex.TryGetValue(key, out var tex)) { tex = Services.TextureProvider.CreateDrawListTexture("Sunset Showdown world card"); _wTex[key] = tex; }
+		if (tex.Width != (int)MathF.Ceiling(size.X) || tex.Height != (int)MathF.Ceiling(size.Y)) tex.Size = size;
+		using var dd = BufferBackedImDrawData.Create();
+		var dl = dd.ListPtr;
+		var p = new Vector2(4, 4);
+		CardArt.Draw(dl, _tex, f.Card!, f.Venue, p, w, new CardArt.Opts { Stats = true, Skills = _album?.Skills, Hp = f.Hp, Time = Time, Desc = false });
+		if (!f.Alive)
+		{
+			dl.AddRectFilled(p, p + new Vector2(w, h), ImGui.GetColorU32(new Vector4(0, 0, 0, 0.72f)), w * 0.06f);
+			string ko = "KO";
+			dl.AddText(ImGui.GetFont(), w * 0.3f, p + new Vector2(w / 2 - CardArt.TextW(ko, w * 0.3f) / 2, h / 2 - w * 0.15f), ImGui.GetColorU32(Fire), ko);
+		}
+		if (switching) dl.AddRect(p + new Vector2(1, 1), p + new Vector2(w - 1, h - 1), ImGui.GetColorU32(Ice), w * 0.06f, ImDrawFlags.None, 4);
+		if (_fxFlash.TryGetValue(key, out double t0))
+		{
+			float a = 1 - (float)((Time - t0) / 0.45);
+			if (a > 0) dl.AddRectFilled(p, p + new Vector2(w, h), ImGui.GetColorU32(new Vector4(0.85f, 0.97f, 1, 0.55f * a)), w * 0.06f);
+		}
+		// HP bar
+		Vector2 b0 = p + new Vector2(0, h + 6), b1 = b0 + new Vector2(w, WBar - 6);
+		float k = f.Max > 0 ? Math.Clamp((float)f.Hp / f.Max, 0, 1) : 0;
+		dl.AddRectFilled(b0, b1, ImGui.GetColorU32(new Vector4(0.08f, 0.08f, 0.11f, 0.9f)), 6);
+		var col = k > 0.5f ? Good : k > 0.25f ? new Vector4(1f, 0.8f, 0.3f, 1) : Fire;
+		if (k > 0) dl.AddRectFilled(b0, new Vector2(b0.X + w * k, b1.Y), ImGui.GetColorU32(col), 6);
+		string hp = $"{Math.Max(0, f.Hp)} / {f.Max}";
+		float fs = WBar - 8;
+		dl.AddText(ImGui.GetFont(), fs, new Vector2(b0.X + w / 2 - CardArt.TextW(hp, fs) / 2, b0.Y + 1), ImGui.GetColorU32(new Vector4(1, 1, 1, 1)), hp);
+		dd.DataPtr.DisplaySize = size;
+		dd.UpdateDrawDataStatistics();
+		tex.Draw(dd.DataPtr);
+	}
+
+	private void WorldRelease()
+	{
+		foreach (var t in _wTex.Values) { try { t.Dispose(); } catch { } }
+		_wTex.Clear();
+	}
+
+	private void WorldDispose()
+	{
+		WorldRelease();
+		try { _pct?.Dispose(); } catch (Exception e) { Services.Log.Warning("world view: " + e.Message); }
+		_pct = null;
+	}
+
+	// settings (only with Sunset Showdown)
+	private void DrawWorldSettings()
+	{
+		if (ImGui.Checkbox("Show my matches in the game world (test)", ref _cfg.WorldCards)) { _wFailed = false; _wStatus = ""; Save(); }
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Your cards and your opponent's cards float as holograms in front of the characters – with all card effects and the battle effects flying between them.\nOnly on your screen. Your opponent sees it only if they turn it on, too.\nYou still play in this window.");
+		if (!_cfg.WorldCards) return;
+		ImGui.Indent();
+		if (ImGui.Checkbox("Always in front of me", ref _cfg.WorldFixed)) Save();
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Off: when your opponent stands close by, the field lies between the two of you.\nOn: always your row in front of you and theirs a few metres further.");
+		ImGui.SetNextItemWidth(160);
+		if (ImGui.SliderFloat("Size##wsize", ref _cfg.WorldSize, 0.5f, 2.5f, "%.1f×")) Save();
+		ImGui.SameLine();
+		ImGui.SetNextItemWidth(160);
+		if (ImGui.SliderFloat("Height##wh", ref _cfg.WorldHeight, -1f, 2f, "%.1f m")) Save();
+		if (_wFailed)
+		{
+			ImGui.TextColored(Fire, _wStatus != "" ? _wStatus : "The world view stopped.");
+			ImGui.SameLine();
+			if (ImGui.SmallButton("Try again")) { _wFailed = false; _wStatus = ""; }
+		}
+		ImGui.Unindent();
+	}
+}

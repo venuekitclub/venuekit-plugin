@@ -9,7 +9,7 @@
 		<ProduceReferenceAssembly>false</ProduceReferenceAssembly>
 		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
 		<LangVersion>latestmajor</LangVersion>
-		<Version>0.7.23.0</Version>
+		<Version>0.7.24.0</Version>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 		<AssemblyName>SunsetShowdown</AssemblyName>
 		<RootNamespace>SunsetShowdown</RootNamespace>
@@ -24,5 +24,13 @@
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
 	</ItemGroup>
+
+	<!-- 🌍 world view (World.cs): 3D overlays with depth – https://github.com/sourpuh/ffxiv_pictomancy (AGPL-3.0-or-later) -->
+	<ItemGroup>
+		<PackageReference Include="Pictomancy" Version="1.0.10" />
+	</ItemGroup>
+	<PropertyGroup>
+		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>   <!-- Pictomancy and its parts go into the plugin zip -->
+	</PropertyGroup>
 
 </Project>

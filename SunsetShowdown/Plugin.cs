@@ -65,6 +65,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	public void Dispose()
 	{
 		GameStop();
+		WorldDispose();
 		Services.PluginInterface.UiBuilder.Draw -= Draw;
 		Services.PluginInterface.UiBuilder.OpenMainUi -= Toggle;
 		Services.PluginInterface.UiBuilder.OpenConfigUi -= Toggle;
@@ -189,6 +190,12 @@ public sealed partial class Plugin : IDalamudPlugin
 
 	private void Draw()
 	{
+		DrawMain();
+		DrawWorld();   // 🌍 optional: the match in the game world (World.cs) – catches its own errors
+	}
+
+	private void DrawMain()
+	{
 		DrawBig();
 		DrawInvites();
 		DrawQueueWindows();
@@ -295,6 +302,7 @@ public sealed partial class Plugin : IDalamudPlugin
 		{
 			if (ImGui.IsItemHovered()) ImGui.SetTooltip("Only on your screen – your rolls and your opponent's rolls always show. Everyone else still sees all rolls.");
 		}
+		if (ShowdownOn) DrawWorldSettings();
 		if (ImGui.SmallButton("Open my album on venuekit.club")) OpenUrl(_cfg.BaseUrl + "/cards");
 		ImGui.SameLine();
 		if (ImGui.SmallButton("Disconnect this plugin")) Unlink();

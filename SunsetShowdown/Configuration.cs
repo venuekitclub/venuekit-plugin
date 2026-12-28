@@ -23,4 +23,10 @@ internal sealed class Configuration : IPluginConfiguration
 
 	// Venuekit chat: translate other people's messages into my language
 	public bool ChatTranslate = true;
+
+	// 🌍 matches in the game world (World.cs) – a test, off by default
+	public bool WorldCards = false;
+	public bool WorldFixed = false;
+	public float WorldSize = 1f;
+	public float WorldHeight = 0f;
 }

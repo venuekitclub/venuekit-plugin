@@ -27,4 +27,6 @@ The plugins never send chat messages by themselves: a shout (Venuekit) or a /ran
 ## License
 GNU GPL v3 (see `LICENSE`). The Venuekit website and server are separate and not part of this repository.
 
+Sunset Showdown uses [Pictomancy](https://github.com/sourpuh/ffxiv_pictomancy) by sourpuh (AGPL-3.0-or-later) for the optional world view of matches.
+
 Use of third-party tools is at your own risk and not supported by Square Enix.

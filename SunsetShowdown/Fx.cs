@@ -131,14 +131,15 @@ public sealed partial class Plugin
 	}
 
 	// after the cards: boards + effects + sparks
-	private void FxDraw(Game g)
+	// into: another draw list (the world view, World.cs) · boards: the element frames (only in the window)
+	private void FxDraw(Game g, ImDrawListPtr? into = null, bool boards = true)
 	{
 		if (_fxBoard == null) return;
-		var dl = ImGui.GetWindowDrawList();
+		var dl = into ?? ImGui.GetWindowDrawList();
 		double t = Time;
 		var B = _fxBoard.Value;
-		if (g.OppBoard != "") FxBoardDraw(dl, B, true, g.OppBoard, t);
-		if (g.MeBoard != "") FxBoardDraw(dl, B, false, g.MeBoard, t);
+		if (boards && g.OppBoard != "") FxBoardDraw(dl, B, true, g.OppBoard, t);
+		if (boards && g.MeBoard != "") FxBoardDraw(dl, B, false, g.MeBoard, t);
 		_fx.RemoveAll(f => t > f.At + f.Dur + 0.05);
 		foreach (var f in _fx)
 		{

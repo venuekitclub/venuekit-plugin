@@ -46,7 +46,7 @@ public sealed partial class Plugin
 		{ g = own; a = me; }   // your own match (the last picture stays a little after the end)
 		else if (_cfg.WatchTournaments && _watch != null && _watch.V == 2 && _watch.Mine.Count > 0 && _watch.Status != "pick" && WatchChars() is { } wc)
 		{ g = _watch; a = wc.A; b = wc.B; spect = true; }   // 🏆 a tournament match nearby (Watch.cs)
-		if (g == null || a == null) { if (was) _fxRects.Clear(); return; }
+		if (g == null || a == null) { if (was) _fxRects.Clear(); _sfxQ.Clear(); return; }
 		try { DrawWorldInner(g, a, b, spect); }
 		catch (Exception e)
 		{
@@ -57,6 +57,7 @@ public sealed partial class Plugin
 			_pct = null;
 		}
 		if (was && !_wLive) _fxRects.Clear();
+		if (_wLive) SfxTick(); else _sfxQ.Clear();   // 🔊 only with the world view (Sfx.cs)
 	}
 
 	// me = the character of side A (you, or the first player when you watch) · spect: watching – both rows in front of their players, no buttons
@@ -100,6 +101,13 @@ public sealed partial class Plugin
 			if (m != null) cards.Add((L, "me", m, meRow + side * off + Vector3.UnitY * (hMe * S + lift), g.Sw != null && g.Sw.Contains(L)));
 		}
 
+		// 🔊 the end of the match: a fanfare for the winner (and for everyone watching)
+		if (g.Status == "done" && _wWinSeen != g.Id)
+		{
+			_wWinSeen = g.Id;
+			if ((spect || g.Winner == "me") && (spect || (DateTime.UtcNow - _gameDoneAt).TotalSeconds < 8)) Sfx("victory", 0.7);
+		}
+
 		// ---- KO: a card that dies shatters into pieces and is gone (WorldShards) – a card that was out already is not shown
 		var breaking = new HashSet<(int, string)>();
 		cards.RemoveAll(c =>
@@ -107,7 +115,7 @@ public sealed partial class Plugin
 			var k = (g.Id, c.L, c.Row);
 			if (c.F.Alive) { _wSeenAlive[k] = c.F.Card?.Id ?? ""; _wDie.Remove(k); return false; }
 			if (!_wSeenAlive.ContainsKey(k)) return true;
-			if (!_wDie.TryGetValue(k, out double t0)) { t0 = Time; _wDie[k] = t0; }
+			if (!_wDie.TryGetValue(k, out double t0)) { t0 = Time; _wDie[k] = t0; Sfx("shatter"); }
 			if (Time - t0 > ShatterTime) return true;
 			breaking.Add((c.L, c.Row));
 			return false;
@@ -407,7 +415,11 @@ public sealed partial class Plugin
 		if (g.Lane == L && (g.Phase == "roll" || g.Phase == "react" || g.Phase == "wait-react"))
 		{
 			int? v = row == "me" ? (g.EffMe ?? g.RollMe) : (g.EffOpp ?? g.RollOpp);
-			if (v != null) return (v.Value, Ice, 1, 1);
+			if (v != null)
+			{
+				if (_wDiceSeen.Add($"{g.Id}:{g.Round}:{L}:{row}:{v}")) Sfx("dice", 0, 0.7f);   // 🔊
+				return (v.Value, Ice, 1, 1);
+			}
 		}
 		var res = g.Lane >= 0 ? g.Cur : g.Last;
 		var e = res.LastOrDefault(x => x.T == "lane" && x.L == L);
@@ -428,6 +440,8 @@ public sealed partial class Plugin
 	private readonly Dictionary<(string, int, string), string> _wSeenAlive = new();
 	private readonly Dictionary<(string, int, string), double> _wDie = new();
 	private const double ShatterTime = 1.4;
+	private string _wWinSeen = "";
+	private readonly HashSet<string> _wDiceSeen = new();
 
 	// the four screen corners of a card in the world (null when part of it is behind the camera)
 	private static (Vector2, Vector2, Vector2, Vector2)? WorldQuad(Vector3 tl, Vector3 right, Vector3 down)
@@ -533,8 +547,8 @@ public sealed partial class Plugin
 		if (!f.Alive && ko)
 		{
 			dl.AddRectFilled(p, p + new Vector2(w, h), ImGui.GetColorU32(new Vector4(0, 0, 0, 0.72f)), w * 0.06f);
-			string ko = "KO";
-			dl.AddText(ImGui.GetFont(), w * 0.3f, p + new Vector2(w / 2 - CardArt.TextW(ko, w * 0.3f) / 2, h / 2 - w * 0.15f), ImGui.GetColorU32(Fire), ko);
+			string koT = "KO";
+			dl.AddText(ImGui.GetFont(), w * 0.3f, p + new Vector2(w / 2 - CardArt.TextW(koT, w * 0.3f) / 2, h / 2 - w * 0.15f), ImGui.GetColorU32(Fire), koT);
 		}
 		if (switching) dl.AddRect(p + new Vector2(1, 1), p + new Vector2(w - 1, h - 1), ImGui.GetColorU32(Ice), w * 0.06f, ImDrawFlags.None, 4);
 		if (_fxFlash.TryGetValue(key, out double t0))
@@ -594,6 +608,9 @@ public sealed partial class Plugin
 		ImGui.Indent();
 		if (ImGui.Checkbox("Play in the world (skills, Fight, chat)", ref _cfg.WorldControls)) Save();
 		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Skill buttons under your cards, switch and Fight on one side, the match chat and battle log on the other.\nYou can close the Showdown window and play right there.");
+		if (ImGui.Checkbox("Sound effects##wsfx", ref _cfg.Sfx)) Save();
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Attacks, hits, rolls, breaking cards and the victory fanfare.\nFollow the game's volume (master × sound effects) – silent when you mute sound effects in the game.");
+		if (_cfg.Sfx) { ImGui.SameLine(); ImGui.SetNextItemWidth(140); if (ImGui.SliderFloat("Volume##wsfxv", ref _cfg.SfxVolume, 0f, 1f, "%.0f%%".Replace("%.0f", ((int)(_cfg.SfxVolume * 100)).ToString()))) Save(); ImGui.SameLine(); if (ImGui.SmallButton("Test##wsfxt")) { Sfx("fire"); SfxTick(); } }
 		if (ImGui.Checkbox("Always in front of me", ref _cfg.WorldFixed)) Save();
 		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Off: when your opponent stands close by, the field lies between the two of you.\nOn: always your row in front of you and theirs a few metres further.");
 		ImGui.SetNextItemWidth(160);

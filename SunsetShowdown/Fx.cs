@@ -96,6 +96,8 @@ public sealed partial class Plugin
 			bool fx = meWon ? g.MeFx : g.OppFx;
 			var card = meWon ? g.MineAt(e.L) : g.TheirsAt(e.L);
 			string el = card?.El ?? "";
+			Sfx(el != "" ? el : "hit", i * 0.55, 0.8f);   // 🔊 the attack and the hit (Sfx.cs – only plays in the world view)
+			Sfx("hit", i * 0.55 + 0.6);
 			if (!fx || !FxEls.ContainsKey(el)) { i++; continue; }
 			double d = i * 0.55;
 			_fx.Add(new FxItem { K = "strike", L = e.L, From = meWon ? "me" : "opp", To = meWon ? "opp" : "me", El = el, At = now + d, Dur = el == "fire" || el == "water" || el == "nature" || el == "sun" || el == "moon" || el == "anomaly" ? 0.9 : 0.75, Strong = e.Dmg >= 200 });

@@ -30,5 +30,7 @@ internal sealed class Configuration : IPluginConfiguration
 	public bool WorldControls = true;   // skills, Fight and chat next to the cards in the world
 	public float WorldSize = 1f;
 	public float WorldHeight = 0f;
-	public bool WatchTournaments = true;   // 🏆 tournament matches nearby (Watch.cs) – on by default
+	public bool WatchTournaments = true;
+	public bool Sfx = true;            // 🔊 sound effects of the world view (Sfx.cs) – follow the game's sound-effects volume
+	public float SfxVolume = 0.5f;   // 🏆 tournament matches nearby (Watch.cs) – on by default
 }

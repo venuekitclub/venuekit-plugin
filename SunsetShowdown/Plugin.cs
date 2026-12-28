@@ -66,6 +66,7 @@ public sealed partial class Plugin : IDalamudPlugin
 	{
 		GameStop();
 		WorldDispose();
+		SfxDispose();
 		Services.PluginInterface.UiBuilder.Draw -= Draw;
 		Services.PluginInterface.UiBuilder.OpenMainUi -= Toggle;
 		Services.PluginInterface.UiBuilder.OpenConfigUi -= Toggle;

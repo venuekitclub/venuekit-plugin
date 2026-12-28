@@ -513,16 +513,18 @@ public sealed partial class Plugin
 		Status();
 		if (own.Count == 0) { ImGui.TextColored(Fire, "You have no cards with Sunset Showdown values yet."); return; }
 
+		var shown = PickFilterBar(own);
 		ImGui.BeginChild("##pickgrid", new Vector2(0, 0));
 		ImGui.Dummy(new Vector2(0, 8));
+		if (shown.Count == 0) ImGui.TextColored(Muted, "No cards match the filter.");
 		float w = _cfg.CardWidth, gap = 14;
 		int cols = Math.Max(1, (int)((StableW() + gap) / (w + gap)));
 		var dl = ImGui.GetWindowDrawList();
 		var o = new CardArt.Opts { Stats = true, Skills = _album?.Skills, Time = Time, Desc = false };
 		ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(gap, gap + 4));
-		for (int i = 0; i < own.Count; i++)
+		for (int i = 0; i < shown.Count; i++)
 		{
-			var (refId, c, v) = own[i];
+			var (refId, c, v) = shown[i];
 			if (i % cols != 0) ImGui.SameLine();
 			ImGui.InvisibleButton("##pk" + i, new Vector2(w, w * CardArt.Ratio));
 			bool hov = ImGui.IsItemHovered();
@@ -549,6 +551,43 @@ public sealed partial class Plugin
 		}
 		ImGui.PopStyleVar();
 		ImGui.EndChild();
+	}
+
+	// 🔎 filter of the card picker: element, archetype, venue, name (kept while you pick)
+	private string _pfEl = "", _pfArch = "", _pfVen = "", _pfQ = "";
+	private static readonly Dictionary<string, string> ElName = new()
+	{
+		["sun"] = "Sun", ["moon"] = "Moon", ["fire"] = "Fire", ["water"] = "Water", ["nature"] = "Nature", ["electricity"] = "Electricity", ["anomaly"] = "Anomaly",
+	};
+	private List<(string refId, Card c, Venue v)> PickFilterBar(List<(string refId, Card c, Venue v)> own)
+	{
+		if (own.Count == 0) return own;
+		var els = own.Select(x => x.c.Sd!.El).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
+		var archs = own.Select(x => x.c.Sd!.Arch).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
+		var vens = own.Select(x => x.v).GroupBy(v => v.Slug).Select(gr => gr.First()).ToList();
+		void Combo(string id, string all, ref string cur, List<(string Key, string Label)> list, float width)
+		{
+			ImGui.SetNextItemWidth(width);
+			string c0 = cur;
+			string label = c0 == "" ? all : list.FirstOrDefault(x => x.Key == c0).Label ?? c0;
+			if (ImGui.BeginCombo(id, label))
+			{
+				if (ImGui.Selectable(all, cur == "")) cur = "";
+				foreach (var (k, l) in list) if (ImGui.Selectable(l + "##" + k, cur == k)) cur = k;
+				ImGui.EndCombo();
+			}
+		}
+		Combo("##pfel", "All elements", ref _pfEl, els.Select(e => (e, ElName.GetValueOrDefault(e, e))).ToList(), 140);
+		ImGui.SameLine();
+		Combo("##pfar", "All archetypes", ref _pfArch, archs.Select(a => (a, CardArt.Archetypes.GetValueOrDefault(a, a))).ToList(), 150);
+		if (vens.Count > 1) { ImGui.SameLine(); Combo("##pfve", "All venues", ref _pfVen, vens.Select(v => (v.Slug, v.Name)).ToList(), 180); }
+		ImGui.SameLine();
+		ImGui.SetNextItemWidth(170);
+		ImGui.InputTextWithHint("##pfq", "Search a card", ref _pfQ, 40);
+		if (_pfEl != "" || _pfArch != "" || _pfVen != "" || _pfQ != "") { ImGui.SameLine(); if (ImGui.SmallButton("Reset##pf")) { _pfEl = _pfArch = _pfVen = _pfQ = ""; } }
+		string q = _pfQ.Trim();
+		return own.Where(x => (_pfEl == "" || x.c.Sd!.El == _pfEl) && (_pfArch == "" || x.c.Sd!.Arch == _pfArch) && (_pfVen == "" || x.v.Slug == _pfVen)
+			&& (q == "" || x.c.Name.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
 	}
 
 	private void LockPick()

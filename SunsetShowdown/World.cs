@@ -147,6 +147,68 @@ public sealed partial class Plugin
 		// ---- playing in the world: skills under your cards, switch + Fight on one side, chat / battle log on the other
 		if (!spect && _cfg.WorldControls && full.Count > 0) WorldControls(g, full);
 		if (spect && full.Count > 0) WatchLabel(g, full);
+		WorldInfo(g, rects, cards.ToDictionary(c => (c.L, c.Row), c => c.F), spect);
+	}
+
+	// ⓘ on the opponent's cards (watching: on all cards) – mouse over shows the card's skill and numbers
+	private bool _wAlbumAsked;
+	private void WorldInfo(Game g, Dictionary<(int, string), (Vector2 Min, Vector2 Max)> rects, Dictionary<(int, string), Fighter> fighters, bool spect)
+	{
+		if (_album == null && !_wAlbumAsked && Connected) { _wAlbumAsked = true; LoadAlbum(); }   // the skill texts come with the album
+		foreach (var kv in rects)
+		{
+			if (!spect && kv.Key.Item2 != "opp") continue;
+			if (!fighters.TryGetValue(kv.Key, out var f)) continue;
+			var r = kv.Value;
+			float sz = Math.Clamp((r.Max.X - r.Min.X) * 0.14f, 16, 26);
+			ImGui.SetNextWindowPos(new Vector2(r.Max.X - sz * 0.35f, r.Min.Y - sz * 0.35f), ImGuiCond.Always, new Vector2(0.5f, 0.5f));
+			ImGui.SetNextWindowBgAlpha(0);
+			ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
+			ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
+			try
+			{
+				if (ImGui.Begin("##sdw_i" + kv.Key.Item1 + kv.Key.Item2, WFlags | ImGuiWindowFlags.NoBackground))
+				{
+					ImGui.InvisibleButton("##i", new Vector2(sz, sz));
+					bool hov = ImGui.IsItemHovered();
+					var dl = ImGui.GetWindowDrawList();
+					Vector2 c = ImGui.GetItemRectMin() + new Vector2(sz / 2, sz / 2);
+					dl.AddCircleFilled(c, sz / 2, ImGui.GetColorU32(hov ? new Vector4(0.25f, 0.6f, 0.9f, 1) : new Vector4(0.06f, 0.09f, 0.15f, 0.88f)));
+					dl.AddCircle(c, sz / 2, ImGui.GetColorU32(new Vector4(0.62f, 0.86f, 1, 0.95f)), 24, 1.6f);
+					float fs = sz * 0.72f; string i = "i";
+					dl.AddText(ImGui.GetFont(), fs, c - new Vector2(CardArt.TextW(i, fs) / 2, fs / 2), ImGui.GetColorU32(new Vector4(1, 1, 1, 1)), i);
+					if (hov) WorldInfoTip(f);
+				}
+			}
+			finally { ImGui.End(); ImGui.PopStyleVar(2); }
+		}
+	}
+	private void WorldInfoTip(Fighter f)
+	{
+		ImGui.BeginTooltip();
+		ImGui.PushTextWrapPos(ImGui.GetFontSize() * 22);
+		ImGui.TextColored(Fire, f.Name);
+		string el = f.El != "" ? char.ToUpper(f.El[0]) + f.El[1..] : "";
+		string line = string.Join(" · ", new[] { el, CardArt.Archetypes.GetValueOrDefault(f.Arch, "") }.Where(x => x != ""));
+		if (line != "") ImGui.TextColored(Muted, line);
+		ImGui.TextUnformatted($"ATK {(f.AtkNow > 0 ? f.AtkNow : f.Atk)}   ·   HP {Math.Max(0, f.Hp)} / {f.Max}");
+		if (_album != null && _album.Skills.TryGetValue(f.Sk, out var sk))
+		{
+			ImGui.Spacing();
+			ImGui.TextColored(Ice, sk.Name + (sk.Kind == "active" ? "  (active)" : sk.Kind == "reactive" ? "  (reaction)" : "  (passive)") + (f.Silenced ? "  – silenced" : ""));
+			ImGui.TextUnformatted(sk.Text);
+		}
+		else if (f.Sk != "") ImGui.TextColored(Muted, "Skill: " + f.Sk);
+		var chips = new List<string>();
+		if (f.Burn) chips.Add("burning");
+		if (f.Shield) chips.Add("shield");
+		if (f.Stacks > 0) chips.Add($"tide {f.Stacks}/3");
+		if (f.Ab > 0) chips.Add($"+{f.Ab} ATK");
+		if (f.Rb > 0) chips.Add($"+{f.Rb} roll");
+		if (!f.Alive) chips.Add("out");
+		if (chips.Count > 0) { ImGui.Spacing(); ImGui.TextColored(Good, string.Join(" · ", chips)); }
+		ImGui.PopTextWrapPos();
+		ImGui.EndTooltip();
 	}
 
 	// watching: who plays, which tournament, which round – above the field

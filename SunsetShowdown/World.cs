@@ -1,5 +1,6 @@
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Interface;
 using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Interface.Utility;
 using Pictomancy;
@@ -217,15 +218,29 @@ public sealed partial class Plugin
 		Vector2 bmin = new(float.MaxValue), bmax = new(float.MinValue);
 		foreach (var r in full.Values) { bmin = Vector2.Min(bmin, r.Min); bmax = Vector2.Max(bmax, r.Max); }
 		var dl = ImGui.GetBackgroundDrawList();
-		string t1 = "🏆 " + (g.Tour != "" ? g.Tour : "Tournament") + "  ·  Round " + g.Round;
-		string t2 = g.Status == "done" ? (g.Winner == "me" ? g.MeName : g.OppName) + " wins!" : g.MeName + "  vs  " + g.OppName;
-		float fs = 19, fs2 = 16;
-		float w1 = CardArt.TextW(t1, fs), w2 = CardArt.TextW(t2, fs2), cx = (bmin.X + bmax.X) / 2, y = bmin.Y - fs - fs2 - 16;
-		float bw = Math.Max(w1, w2) + 26;
-		dl.AddRectFilled(new Vector2(cx - bw / 2, y - 6), new Vector2(cx + bw / 2, y + fs + fs2 + 10), ImGui.GetColorU32(new Vector4(0.04f, 0.05f, 0.09f, 0.72f)), 10);
-		dl.AddRect(new Vector2(cx - bw / 2, y - 6), new Vector2(cx + bw / 2, y + fs + fs2 + 10), ImGui.GetColorU32(new Vector4(0.96f, 0.78f, 0.29f, 0.8f)), 10, ImDrawFlags.None, 1.5f);
-		dl.AddText(ImGui.GetFont(), fs, new Vector2(cx - w1 / 2, y), ImGui.GetColorU32(new Vector4(0.96f, 0.78f, 0.29f, 1)), t1);
-		dl.AddText(ImGui.GetFont(), fs2, new Vector2(cx - w2 / 2, y + fs + 4), ImGui.GetColorU32(new Vector4(0.92f, 0.94f, 0.98f, 1)), t2);
+		var gold = new Vector4(0.96f, 0.78f, 0.29f, 1);
+		string t1 = g.Tour != "" ? g.Tour : "Tournament";
+		string t2 = g.Status == "done" ? (g.Winner == "me" ? g.MeName : g.OppName) + " wins!" : g.MeName + "   vs   " + g.OppName;
+		string t3 = g.Status == "done" ? "Final round " + g.Round : "Round " + g.Round;
+		float f1 = 30, f2 = 26, f3 = 20, icon = 28, pad = 16, gap = 6;
+		string cup = FontAwesomeIcon.Trophy.ToIconString();
+		float iw = icon + 10;
+		float w1 = iw + CardArt.TextW(t1, f1), w2 = CardArt.TextW(t2, f2), w3 = CardArt.TextW(t3, f3);
+		float bw = Math.Max(w1, Math.Max(w2, w3)) + pad * 2, bh = f1 + f2 + f3 + gap * 2 + pad * 2 - 6;
+		float cx = (bmin.X + bmax.X) / 2, y0 = bmin.Y - bh - 18;
+		Vector2 p0 = new(cx - bw / 2, y0), p1 = new(cx + bw / 2, y0 + bh);
+		dl.AddRectFilled(p0 + new Vector2(3, 4), p1 + new Vector2(3, 4), ImGui.GetColorU32(new Vector4(0, 0, 0, 0.35f)), 14);
+		dl.AddRectFilled(p0, p1, ImGui.GetColorU32(new Vector4(0.04f, 0.05f, 0.09f, 0.82f)), 14);
+		dl.AddRect(p0, p1, ImGui.GetColorU32(gold), 14, ImDrawFlags.None, 2.5f);
+		dl.AddRect(p0 + new Vector2(4, 4), p1 - new Vector2(4, 4), ImGui.GetColorU32(new Vector4(gold.X, gold.Y, gold.Z, 0.35f)), 11, ImDrawFlags.None, 1f);
+		float y = y0 + pad - 2;
+		float x1 = cx - w1 / 2;
+		dl.AddText(UiBuilder.IconFont, icon, new Vector2(x1, y + (f1 - icon) / 2), ImGui.GetColorU32(gold), cup);
+		dl.AddText(ImGui.GetFont(), f1, new Vector2(x1 + iw, y), ImGui.GetColorU32(gold), t1);
+		y += f1 + gap;
+		dl.AddText(ImGui.GetFont(), f2, new Vector2(cx - w2 / 2, y), ImGui.GetColorU32(new Vector4(0.95f, 0.96f, 0.99f, 1)), t2);
+		y += f2 + gap;
+		dl.AddText(ImGui.GetFont(), f3, new Vector2(cx - w3 / 2, y), ImGui.GetColorU32(Muted), t3);
 	}
 
 	// ====================== CONTROLS IN THE WORLD ======================

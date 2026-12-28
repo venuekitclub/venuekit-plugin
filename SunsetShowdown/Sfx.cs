@@ -49,10 +49,10 @@ public sealed partial class Plugin
 		try
 		{
 			uint m = 100, se = 100, mm = 0, sm = 0;
-			Services.GameConfig.System.TryGet(SystemConfigOption.SoundMaster, out m);
-			Services.GameConfig.System.TryGet(SystemConfigOption.SoundSe, out se);
-			Services.GameConfig.System.TryGet(SystemConfigOption.IsSndMaster, out mm);
-			Services.GameConfig.System.TryGet(SystemConfigOption.IsSndSe, out sm);
+			Services.GameConfig.TryGet(SystemConfigOption.SoundMaster, out m);
+			Services.GameConfig.TryGet(SystemConfigOption.SoundSe, out se);
+			Services.GameConfig.TryGet(SystemConfigOption.IsSndMaster, out mm);
+			Services.GameConfig.TryGet(SystemConfigOption.IsSndSe, out sm);
 			if (mm != 0 || sm != 0) return 0;
 			return Math.Clamp(m / 100f, 0, 1) * Math.Clamp(se / 100f, 0, 1);
 		}

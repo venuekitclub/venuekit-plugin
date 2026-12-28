@@ -555,10 +555,6 @@ public sealed partial class Plugin
 
 	// 🔎 filter of the card picker: element, archetype, venue, name (kept while you pick)
 	private string _pfEl = "", _pfArch = "", _pfVen = "", _pfQ = "";
-	private static readonly Dictionary<string, string> ElName = new()
-	{
-		["sun"] = "Sun", ["moon"] = "Moon", ["fire"] = "Fire", ["water"] = "Water", ["nature"] = "Nature", ["electricity"] = "Electricity", ["anomaly"] = "Anomaly",
-	};
 	private List<(string refId, Card c, Venue v)> PickFilterBar(List<(string refId, Card c, Venue v)> own)
 	{
 		if (own.Count == 0) return own;
@@ -577,7 +573,7 @@ public sealed partial class Plugin
 				ImGui.EndCombo();
 			}
 		}
-		Combo("##pfel", "All elements", ref _pfEl, els.Select(e => (e, ElName.GetValueOrDefault(e, e))).ToList(), 140);
+		Combo("##pfel", "All elements", ref _pfEl, els.Select(e => (e, ElName(e))).ToList(), 140);
 		ImGui.SameLine();
 		Combo("##pfar", "All archetypes", ref _pfArch, archs.Select(a => (a, CardArt.Archetypes.GetValueOrDefault(a, a))).ToList(), 150);
 		if (vens.Count > 1) { ImGui.SameLine(); Combo("##pfve", "All venues", ref _pfVen, vens.Select(v => (v.Slug, v.Name)).ToList(), 180); }

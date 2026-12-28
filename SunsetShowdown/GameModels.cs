@@ -84,6 +84,8 @@ internal sealed class ChatMsg
 internal sealed class Game
 {
 	public string Id = "", Mode = "", Status = "", Phase = "", MeName = "", OppName = "", Winner = "", GaveUp = "", Declined = "", Moon = "";
+	public string Tour = "";   // 🏆 a tournament match watched (sdpWatch)
+	public bool Watch;
 	public string FieldName = "", FieldText = "", OppFieldName = "", OppFieldText = "";
 	public bool Ai, Picked, OppPicked, Ready, OppReady, Waiting, OppGame, OldRules;
 	public int V, Round, Lane = -1, Max, ReactLeft;
@@ -104,7 +106,7 @@ internal sealed class Game
 			Id = J.Str(r, "id"), Mode = J.Str(r, "mode"), Status = J.Str(r, "status"), Phase = J.Str(r, "phase"),
 			Winner = J.Str(r, "winner"), GaveUp = J.Str(r, "gaveUp"), Declined = J.Str(r, "declined"), Moon = J.Str(r, "moon"),
 			Ai = J.Bool(r, "ai"), Picked = J.Bool(r, "picked"), OppPicked = J.Bool(r, "oppPicked"), Ready = J.Bool(r, "ready"), OppReady = J.Bool(r, "oppReady"),
-			Waiting = J.Bool(r, "waiting"), OppGame = J.Bool(r, "oppGame"), OldRules = J.Bool(r, "oldRules"),
+			Waiting = J.Bool(r, "waiting"), OppGame = J.Bool(r, "oppGame"), OldRules = J.Bool(r, "oldRules"), Tour = J.Str(r, "tour"), Watch = J.Bool(r, "watch"),
 			V = J.Int(r, "v"), Round = J.Int(r, "round"), Max = J.Int(r, "max"), ReactLeft = J.Int(r, "reactLeft"),
 		};
 		if (r.TryGetProperty("lane", out var ln) && ln.ValueKind == JsonValueKind.Number) g.Lane = ln.GetInt32();

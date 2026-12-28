@@ -161,6 +161,7 @@ public sealed partial class Plugin
 			var now = DateTime.UtcNow;
 			if (!_polling && now >= _pollAt) Poll();
 			QTick();
+			WatchTick();   // 🏆 tournament matches nearby (Watch.cs)
 			bool chatLive = _game != null && _game.Status == "done" && !_game.Ai && _open && (now - _gameDoneAt).TotalMinutes < 15;   // after the end the chat stays live a while ("gg")
 			if (_game != null && _game.Status != "done") _gameDoneAt = now;
 			if (_gameId != "" && (_open || _fast || WorldWanted) && (_game == null || _game.Status != "done" || chatLive) && now - _gameAt > TimeSpan.FromSeconds(_fast || _open || WorldWanted ? 2 : 10)) RefreshGame();
@@ -185,7 +186,8 @@ public sealed partial class Plugin
 				string reqId = "", reqKey = ""; int reqMax = 0;
 				if (r.TryGetProperty("sd", out var sd) && sd.ValueKind == JsonValueKind.Object) { reqId = J.Str(sd, "id"); reqMax = J.Int(sd, "max"); reqKey = reqId + "|" + J.Int(sd, "round") + "|" + reqMax; }
 				long now = J.Int(r, "now");
-				await Services.Framework.RunOnFrameworkThread(() => { bool first = !_polledOnce; _polledOnce = true; if (first) _since = Math.Max(_since, now); Polled(fast, notes, reqId, reqKey, reqMax, first); });
+				var live = ParseLive(r);   // 🏆 running tournament matches (Watch.cs)
+				await Services.Framework.RunOnFrameworkThread(() => { _tLive = live; bool first = !_polledOnce; _polledOnce = true; if (first) _since = Math.Max(_since, now); Polled(fast, notes, reqId, reqKey, reqMax, first); });
 			}
 			catch (Api.ApiException e) when (e.Auth) { await Services.Framework.RunOnFrameworkThread(() => Dropped(e.Message)); }
 			catch (Exception e) { Services.Log.Info("poll: " + e.Message); }

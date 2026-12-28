@@ -37,12 +37,16 @@ public sealed partial class Plugin
 	{
 		bool was = _wLive;
 		_wLive = false;
-		if (!_cfg.WorldCards || _wFailed) { if (_wTex.Count > 0) WorldRelease(); return; }
-		var g = _game;
+		if (_wFailed || (!_cfg.WorldCards && !_cfg.WatchTournaments)) { if (_wTex.Count > 0) WorldRelease(); return; }
 		var me = Services.ObjectTable.LocalPlayer;
-		if (g == null || me == null || g.V != 2 || g.Mine.Count == 0 || g.Status == "pick") return;
-		if (g.Status == "done" && (DateTime.UtcNow - _gameDoneAt).TotalSeconds > 90) return;   // the last picture stays a little after the end
-		try { DrawWorldInner(g, me); }
+		Game? g = null; IPlayerCharacter? a = null, b = null; bool spect = false;
+		var own = _game;
+		if (_cfg.WorldCards && own != null && me != null && own.V == 2 && own.Mine.Count > 0 && own.Status != "pick" && !(own.Status == "done" && (DateTime.UtcNow - _gameDoneAt).TotalSeconds > 90))
+		{ g = own; a = me; }   // your own match (the last picture stays a little after the end)
+		else if (_cfg.WatchTournaments && _watch != null && _watch.V == 2 && _watch.Mine.Count > 0 && _watch.Status != "pick" && WatchChars() is { } wc)
+		{ g = _watch; a = wc.A; b = wc.B; spect = true; }   // 🏆 a tournament match nearby (Watch.cs)
+		if (g == null || a == null) { if (was) _fxRects.Clear(); return; }
+		try { DrawWorldInner(g, a, b, spect); }
 		catch (Exception e)
 		{
 			_wFailed = true; _wLive = false;
@@ -54,7 +58,8 @@ public sealed partial class Plugin
 		if (was && !_wLive) _fxRects.Clear();
 	}
 
-	private void DrawWorldInner(Game g, IPlayerCharacter me)
+	// me = the character of side A (you, or the first player when you watch) · spect: watching – both rows in front of their players, no buttons
+	private void DrawWorldInner(Game g, IPlayerCharacter me, IPlayerCharacter? forcedOpp, bool spect)
 	{
 		ushort terr = (ushort)Services.ClientState.TerritoryType;
 		Vector3 P = me.Position;
@@ -63,7 +68,7 @@ public sealed partial class Plugin
 		float lift = Math.Clamp(_cfg.WorldHeight, -1f, 2f);
 
 		// ---- where the two rows stand
-		var opp = _cfg.WorldFixed ? null : WorldOpp(g, me);
+		var opp = spect ? forcedOpp : _cfg.WorldFixed ? null : WorldOpp(g, me);
 		Vector3 dir, meRow, oppRow;
 		if (opp != null)
 		{
@@ -89,12 +94,13 @@ public sealed partial class Plugin
 		{
 			var m = g.MineAt(L); var o = g.TheirsAt(L);
 			float off = (L - 1) * gap;
-			if (o != null) cards.Add((L, "opp", o, oppRow + side * off + Vector3.UnitY * (1.75f * S + lift), g.OppSw != null && g.OppSw.Contains(L)));
-			if (m != null) cards.Add((L, "me", m, meRow + side * off + Vector3.UnitY * (0.95f * S + lift), g.Sw != null && g.Sw.Contains(L)));
+			float hOpp = spect ? 1.35f : 1.75f, hMe = spect ? 1.35f : 0.95f;   // watching: both rows at the same height
+			if (o != null) cards.Add((L, "opp", o, oppRow + side * off + Vector3.UnitY * (hOpp * S + lift), g.OppSw != null && g.OppSw.Contains(L)));
+			if (m != null) cards.Add((L, "me", m, meRow + side * off + Vector3.UnitY * (hMe * S + lift), g.Sw != null && g.Sw.Contains(L)));
 		}
 
 		// ---- the cards as textures (every frame – finishes, nebula and effects move)
-		foreach (var c in cards) WorldCardTex((c.L, c.Row), c.F, c.Sw);
+		foreach (var c in cards) WorldCardTex(g, (c.L, c.Row), c.F, c.Sw);
 		foreach (var gone in _wTex.Keys.Where(key => !cards.Any(c => (c.L, c.Row) == key)).ToList()) { _wTex[gone].Dispose(); _wTex.Remove(gone); }
 
 		// ---- into the world
@@ -139,7 +145,25 @@ public sealed partial class Plugin
 		_wStatus = "";
 
 		// ---- playing in the world: skills under your cards, switch + Fight on one side, chat / battle log on the other
-		if (_cfg.WorldControls && full.Count > 0) WorldControls(g, full);
+		if (!spect && _cfg.WorldControls && full.Count > 0) WorldControls(g, full);
+		if (spect && full.Count > 0) WatchLabel(g, full);
+	}
+
+	// watching: who plays, which tournament, which round – above the field
+	private void WatchLabel(Game g, Dictionary<(int, string), (Vector2 Min, Vector2 Max)> full)
+	{
+		Vector2 bmin = new(float.MaxValue), bmax = new(float.MinValue);
+		foreach (var r in full.Values) { bmin = Vector2.Min(bmin, r.Min); bmax = Vector2.Max(bmax, r.Max); }
+		var dl = ImGui.GetBackgroundDrawList();
+		string t1 = "🏆 " + (g.Tour != "" ? g.Tour : "Tournament") + "  ·  Round " + g.Round;
+		string t2 = g.Status == "done" ? (g.Winner == "me" ? g.MeName : g.OppName) + " wins!" : g.MeName + "  vs  " + g.OppName;
+		float fs = 19, fs2 = 16;
+		float w1 = CardArt.TextW(t1, fs), w2 = CardArt.TextW(t2, fs2), cx = (bmin.X + bmax.X) / 2, y = bmin.Y - fs - fs2 - 16;
+		float bw = Math.Max(w1, w2) + 26;
+		dl.AddRectFilled(new Vector2(cx - bw / 2, y - 6), new Vector2(cx + bw / 2, y + fs + fs2 + 10), ImGui.GetColorU32(new Vector4(0.04f, 0.05f, 0.09f, 0.72f)), 10);
+		dl.AddRect(new Vector2(cx - bw / 2, y - 6), new Vector2(cx + bw / 2, y + fs + fs2 + 10), ImGui.GetColorU32(new Vector4(0.96f, 0.78f, 0.29f, 0.8f)), 10, ImDrawFlags.None, 1.5f);
+		dl.AddText(ImGui.GetFont(), fs, new Vector2(cx - w1 / 2, y), ImGui.GetColorU32(new Vector4(0.96f, 0.78f, 0.29f, 1)), t1);
+		dl.AddText(ImGui.GetFont(), fs2, new Vector2(cx - w2 / 2, y + fs + 4), ImGui.GetColorU32(new Vector4(0.92f, 0.94f, 0.98f, 1)), t2);
 	}
 
 	// ====================== CONTROLS IN THE WORLD ======================
@@ -293,7 +317,7 @@ public sealed partial class Plugin
 	}
 
 	// one card (+ KO, switch frame, hit flash and HP bar) into its texture
-	private void WorldCardTex((int, string) key, Fighter f, bool switching)
+	private void WorldCardTex(Game g, (int, string) key, Fighter f, bool switching)
 	{
 		float w = WTexW, h = w * CardArt.Ratio;
 		var size = new Vector2(w + 8, h + WBar + 8);
@@ -316,8 +340,7 @@ public sealed partial class Plugin
 			if (a > 0) dl.AddRectFilled(p, p + new Vector2(w, h), ImGui.GetColorU32(new Vector4(0.85f, 0.97f, 1, 0.55f * a)), w * 0.06f);
 		}
 		// the roll of this lane, big in the middle of the card
-		var g = _game;
-		var roll = g != null ? WorldRoll(g, key.Item1, key.Item2) : null;
+		var roll = WorldRoll(g, key.Item1, key.Item2);
 		if (roll != null)
 		{
 			var (v, col0, al, pop) = roll.Value;
@@ -360,6 +383,8 @@ public sealed partial class Plugin
 	// settings (only with Sunset Showdown)
 	private void DrawWorldSettings()
 	{
+		if (ImGui.Checkbox("Watch tournament matches nearby", ref _cfg.WatchTournaments)) { if (!_cfg.WatchTournaments) WatchStop(); Save(); }
+		if (ImGui.IsItemHovered()) ImGui.SetTooltip("When two players of a Sunset Showdown tournament fight next to you, their cards float in front of them – with all effects and rolls.\nYour PC finds them by itself: nothing about the players around you is sent anywhere.");
 		if (ImGui.Checkbox("Show my matches in the game world (test)", ref _cfg.WorldCards)) { _wFailed = false; _wStatus = ""; Save(); }
 		if (ImGui.IsItemHovered()) ImGui.SetTooltip("Your cards and your opponent's cards float as holograms in front of the characters – with all card effects and the battle effects flying between them.\nOnly on your screen. Your opponent sees it only if they turn it on, too.\nYou still play in this window.");
 		if (!_cfg.WorldCards) return;

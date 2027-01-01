@@ -314,10 +314,12 @@ public sealed partial class Plugin : IDalamudPlugin
 		{
 			if (o is not IPlayerCharacter pc || pc.GameObjectId == me.GameObjectId) continue;
 			string name = pc.Name.TextValue;
-			if (name == "" || IsStaff(x, name)) continue;
+			if (name == "") continue;
 			string world = pc.HomeWorld.ValueNullable?.Name.ExtractText() ?? "";
+			// everybody counts – guests, staff and DJs (like Venue Manager); stamps stay for guests only
 			present++;
 			if (open) lock (x.seen) x.seen.Add(Sha(_cfg.Salt + "|" + l.Slug + "|" + night + "|" + name + "@" + pc.HomeWorld.RowId));
+			if (IsStaff(x, name)) continue;
 
 			if (open && world != "" && info.chars.Count > 0)
 			{
@@ -1009,7 +1011,7 @@ public sealed partial class Plugin : IDalamudPlugin
 			if (i.count != null) { ImGui.SameLine(); ImGui.TextColored(Muted, $"· on Venuekit: {i.count}" + (i.countByPlugin ? "" : " (typed in)")); }
 			ImGui.TextColored(here ? Good : Muted, here ? "Counting..." : "Counts while you are at the venue.");
 		}
-		Wrapped(Muted, "Every staff member's plugin helps counting. Only the number is sent – never names. Only the saved location of a venue counts, members of the venue are not counted.");
+		Wrapped(Muted, "Every staff member's plugin helps counting. Only the number is sent – never names. Only the saved location of a venue counts. Everybody inside counts – guests, staff and DJs.");
 
 		if (i.stampsOn || i.chars.Count > 0)
 		{

@@ -121,8 +121,10 @@ public sealed partial class Plugin
 	private static void ParseRouteLog(JsonElement r, RouteInfo ri)
 	{
 		if (!r.TryGetProperty("log", out var lg) || lg.ValueKind != JsonValueKind.Array) return;
-		ri.log = new();
-		foreach (var x in lg.EnumerateArray()) ri.log.Add(new RouteLog { world = Str(x, "world"), place = Str(x, "place"), by = Str(x, "by"), at = (long)Num(x, "at"), me = Bool(x, "me") });
+		// built aside and swapped in one go: the window reads the log every frame (a list filled while it is drawn crashed the window)
+		var list = new List<RouteLog>();
+		foreach (var x in lg.EnumerateArray()) list.Add(new RouteLog { world = Str(x, "world"), place = Str(x, "place"), by = Str(x, "by"), at = (long)Num(x, "at"), me = Bool(x, "me") });
+		ri.log = list;
 	}
 
 	// ---------- travel (only after a click) ----------

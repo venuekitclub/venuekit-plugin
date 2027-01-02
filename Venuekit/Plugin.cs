@@ -1508,8 +1508,6 @@ public sealed partial class Plugin : IDalamudPlugin
 		if (i.night == null) { why(l.Venue + " is not open right now (opening hours on venuekit.club)."); return; }
 		if (l.IncomeNight != i.night.night) { l.IncomeNight = i.night.night; l.Income.Clear(); l.IncomeSent = ""; }
 		if (!i.countGil) return;   // the venue does not count gil you receive (e.g. Management collecting the takings) – venuekit.club → Plugin
-		// gil from a colleague (handing over takings, the owner paying wages …) is not money from guests
-		if (partner != "" && IsStaff(L(l), partner)) { why($"it came from {partner}, a member of {l.Venue} – gil between staff does not count as takings."); return; }
 		string cat = IncomeCat(i);
 		l.Income.Add(new IncomeEntry { At = Now, Amount = amount, Partner = partner, Cat = cat });
 		Save();
